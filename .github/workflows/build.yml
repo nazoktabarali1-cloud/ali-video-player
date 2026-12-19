@@ -1,4 +1,4 @@
-name: Build & Release APK
+name: Build & Release Signed APK
 
 on:
   push:
@@ -27,27 +27,60 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build Debug APK
-        run: gradle assembleDebug --stacktrace
+      - name: Prepare Release Keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "Using permanent keystore from GitHub Secrets..."
+            echo "$KEYSTORE_BASE64" | base64 --decode > app/release.keystore
+            echo "KEYSTORE_FILE=release.keystore" >> $GITHUB_ENV
+            echo "KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD" >> $GITHUB_ENV
+            echo "KEY_ALIAS=$KEY_ALIAS" >> $GITHUB_ENV
+            echo "KEY_PASSWORD=$KEY_PASSWORD" >> $GITHUB_ENV
+          else
+            echo "WARNING: Release keystore secrets not set. Generating a temporary signing keystore for this build."
+            TEMP_PASS="tempRelease12345"
+            TEMP_ALIAS="videoplayer"
+            keytool -genkeypair -v \
+              -keystore app/release.keystore \
+              -alias "$TEMP_ALIAS" \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -storepass "$TEMP_PASS" \
+              -keypass "$TEMP_PASS" \
+              -dname "CN=VideoPlayer, OU=Mobile, O=VideoPlayerPro, L=Tehran, S=Tehran, C=IR"
+            echo "KEYSTORE_FILE=release.keystore" >> $GITHUB_ENV
+            echo "KEYSTORE_PASSWORD=$TEMP_PASS" >> $GITHUB_ENV
+            echo "KEY_ALIAS=$TEMP_ALIAS" >> $GITHUB_ENV
+            echo "KEY_PASSWORD=$TEMP_PASS" >> $GITHUB_ENV
+          fi
 
-      - name: Rename APK
+      - name: Build Signed Release APK
+        run: gradle assembleRelease --stacktrace
+
+      - name: Rename Release APK
         run: |
           mkdir -p release-assets
-          cp app/build/outputs/apk/debug/app-debug.apk release-assets/VideoPlayer-v1.6.0-debug.apk
+          cp app/build/outputs/apk/release/app-release.apk release-assets/VideoPlayer-v1.7.0-release.apk
 
-      - name: Upload APK Artifact
+      - name: Upload Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: VideoPlayer-APK
-          path: release-assets/VideoPlayer-v1.6.0-debug.apk
+          name: VideoPlayer-Signed-Release-APK
+          path: release-assets/VideoPlayer-v1.7.0-release.apk
 
       - name: Create GitHub Release
         if: startsWith(github.ref, 'refs/heads/')
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.6.0-${{ github.run_number }}
-          name: "پخش ویدیو v1.6.0 (Build #${{ github.run_number }})"
-          files: release-assets/VideoPlayer-v1.6.0-debug.apk
+          tag_name: v1.7.0-${{ github.run_number }}
+          name: "پخش ویدیو v1.7.0 (Signed Release #${{ github.run_number }})"
+          files: release-assets/VideoPlayer-v1.7.0-release.apk
           generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
