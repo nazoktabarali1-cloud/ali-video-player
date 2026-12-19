@@ -7,7 +7,6 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <!-- Custom Frameless Titlebar -->
   <header class="titlebar">
     <div class="titlebar-brand">
       <div class="brand-logo">
@@ -16,7 +15,7 @@
         </svg>
       </div>
       <span class="brand-name">Ali Player</span>
-      <span class="brand-badge ltr">Windows</span>
+      <span class="brand-badge ltr">Windows v1.1.0</span>
     </div>
     <div class="titlebar-controls ltr">
       <button id="btnMinimize" class="win-btn" title="Minimize">─</button>
@@ -26,20 +25,27 @@
   </header>
 
   <div class="app-shell">
-    <!-- Sidebar -->
     <aside class="sidebar glass">
       <nav class="nav-list">
         <button class="nav-item active" data-view="videos">
           <span class="nav-icon">🎬</span>
           <span data-i18n="videos">ویدیوها</span>
         </button>
-        <button class="nav-item" data-view="audio">
-          <span class="nav-icon">🎵</span>
-          <span data-i18n="audio">موسیقی</span>
+        <button class="nav-item" data-view="folders">
+          <span class="nav-icon">📁</span>
+          <span data-i18n="folders">پوشه‌ها</span>
         </button>
         <button class="nav-item" data-view="playlists">
           <span class="nav-icon">📑</span>
           <span data-i18n="playlists">لیست‌های پخش</span>
+        </button>
+        <button class="nav-item" data-view="audio">
+          <span class="nav-icon">🎵</span>
+          <span data-i18n="audio">موسیقی</span>
+        </button>
+        <button class="nav-item" data-view="private">
+          <span class="nav-icon">🔒</span>
+          <span data-i18n="private">خصوصی</span>
         </button>
         <button class="nav-item" data-view="settings">
           <span class="nav-icon">⚙️</span>
@@ -52,7 +58,7 @@
           <span>＋</span> <span data-i18n="openFile">باز کردن فایل</span>
         </button>
         <button id="btnOpenFolder" class="btn-ghost full">
-          <span>📁</span> <span data-i18n="openFolder">افزودن پوشه</span>
+          <span>📂</span> <span data-i18n="openFolder">افزودن پوشه</span>
         </button>
         <button id="btnOpenStream" class="btn-ghost full">
           <span>🔗</span> <span data-i18n="openStream">پخش لینک استریم</span>
@@ -60,11 +66,12 @@
       </div>
     </aside>
 
-    <!-- Main Area -->
     <main class="main-area">
-      <!-- Library / Playlists View -->
+      <!-- Library / Folders / Playlists / Audio / Private View -->
       <section id="libraryView" class="view active">
         <div class="toolbar glass">
+          <button id="btnBackSubView" class="btn-ghost hidden">←</button>
+          <span id="subViewTitle" class="subview-title hidden"></span>
           <input id="searchInput" type="text" class="search-box" placeholder="جستجو در فایل‌ها..." />
           <select id="sortSelect" class="select-box">
             <option value="date" data-i18n="sortNewest">جدیدترین</option>
@@ -126,6 +133,14 @@
 
           <div class="setting-row">
             <div>
+              <div class="setting-label" data-i18n="privacyMode">حالت حریم خصوصی</div>
+              <div class="setting-desc" data-i18n="privacyDesc">عدم ذخیره موقعیت پخش (Resume)</div>
+            </div>
+            <input id="chkPrivacy" type="checkbox" class="toggle" />
+          </div>
+
+          <div class="setting-row">
+            <div>
               <div class="setting-label" data-i18n="subtitleSize">اندازه پیش‌فرض زیرنویس</div>
             </div>
             <div class="range-inline ltr">
@@ -152,18 +167,21 @@
           <div id="hudBadge" class="hud-badge ltr hidden"></div>
         </div>
 
+        <button id="btnUnlockPlayer" class="unlock-fab glass-dark hidden" title="Unlock">🔓</button>
+
         <!-- Top Player Bar -->
-        <div class="player-top glass-dark">
+        <div id="playerTopBar" class="player-top glass-dark">
           <button id="btnBackPlayer" class="icon-btn" title="Back">←</button>
           <div id="playerTitle" class="player-title"></div>
           <button id="btnSubMenu" class="icon-btn" title="Subtitles">CC</button>
           <button id="btnEqMenu" class="icon-btn" title="Equalizer">EQ</button>
           <button id="btnFilterMenu" class="icon-btn" title="Filters">◐</button>
           <button id="btnScreenshot" class="icon-btn" title="Screenshot">📷</button>
+          <button id="btnLockPlayer" class="icon-btn" title="Lock">🔒</button>
         </div>
 
         <!-- Bottom Player Bar -->
-        <div class="player-bottom glass-dark">
+        <div id="playerBottomBar" class="player-bottom glass-dark">
           <div class="quick-strip ltr">
             <button id="btnFrameBack" class="mini-btn">-1F</button>
             <button id="btnFrameFwd" class="mini-btn">+1F</button>
@@ -198,7 +216,7 @@
           </div>
         </div>
 
-        <!-- Floating Panels: Equalizer, Filters, Subtitles -->
+        <!-- Floating Panels -->
         <div id="eqPanel" class="floating-panel glass-dark hidden">
           <div class="panel-head">
             <span data-i18n="eqTitle">اکولایزر صوتی</span>
@@ -235,7 +253,7 @@
             <span data-i18n="subTitle">زیرنویس</span>
             <input id="chkSubEnabled" type="checkbox" class="toggle" checked />
           </div>
-          <button id="btnLoadSub" class="btn-primary full" data-i18n="loadSub">بارگذاری فایل زیرنویس (SRT/VTT)</button>
+          <button id="btnLoadSub" class="btn-primary full" data-i18n="loadSub">بارگذاری زیرنویس (SRT/VTT/ASS)</button>
           <div class="delay-row ltr">
             <button id="btnSubDelayMinus" class="mini-btn">-0.5s</button>
             <span id="lblSubDelay">0.0s</span>
@@ -246,10 +264,9 @@
     </main>
   </div>
 
-  <!-- Toast -->
   <div id="toast" class="toast hidden"></div>
 
-  <!-- Modal for Stream / Playlist -->
+  <!-- Input / PIN Modal -->
   <div id="modalBackdrop" class="modal-backdrop hidden">
     <div class="modal-box glass-dark">
       <h3 id="modalTitle"></h3>
@@ -257,6 +274,17 @@
       <div class="modal-actions">
         <button id="modalCancel" class="btn-ghost" data-i18n="cancel">انصراف</button>
         <button id="modalConfirm" class="btn-primary" data-i18n="confirm">تایید</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Info / Crash / Playlist Picker Modal -->
+  <div id="infoModalBackdrop" class="modal-backdrop hidden">
+    <div class="modal-box glass-dark">
+      <h3 id="infoModalTitle"></h3>
+      <div id="infoModalBody" class="info-modal-body"></div>
+      <div class="modal-actions">
+        <button id="infoModalClose" class="btn-primary" data-i18n="close">بستن</button>
       </div>
     </div>
   </div>
