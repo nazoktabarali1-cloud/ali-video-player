@@ -36,6 +36,8 @@ android {
                 storePassword = keystorePass
                 keyAlias = alias
                 keyPassword = keyPass
+                enableV1Signing = true
+                enableV2Signing = true
             }
         }
     }
