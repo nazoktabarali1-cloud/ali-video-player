@@ -34,7 +34,6 @@ import androidx.core.content.ContextCompat
 import com.videoplayer.pro.data.CrashRecoveryHandler
 import com.videoplayer.pro.data.PlaybackPrefs
 import com.videoplayer.pro.data.VideoRepository
-import com.videoplayer.pro.model.AppAccentTheme
 import com.videoplayer.pro.model.AppLanguage
 import com.videoplayer.pro.model.VideoItem
 import com.videoplayer.pro.ui.home.HomeScreen
@@ -66,6 +65,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             var darkTheme by remember { mutableStateOf(true) }
             var accentTheme by remember { mutableStateOf(PlaybackPrefs.getAccentTheme(this@MainActivity)) }
+            var sortMode by remember { mutableStateOf(PlaybackPrefs.getSortMode(this@MainActivity)) }
             var language by remember { mutableStateOf(AppLanguage.FA) }
             var privacyMode by remember { mutableStateOf(PlaybackPrefs.isPrivacyMode(this@MainActivity)) }
             var hiddenUris by remember { mutableStateOf(PlaybackPrefs.getHiddenUris(this@MainActivity)) }
@@ -140,25 +140,24 @@ class MainActivity : ComponentActivity() {
                         hiddenUris = hiddenUris,
                         hasPermission = hasPermission,
                         darkTheme = darkTheme,
+                        accentTheme = accentTheme,
                         privacyMode = privacyMode,
                         language = language,
-                        onToggleTheme = {
-                            if (darkTheme) {
-                                darkTheme = false
-                            } else {
-                                darkTheme = true
-                                val nextIndex = (accentTheme.ordinal + 1) % AppAccentTheme.entries.size
-                                accentTheme = AppAccentTheme.entries[nextIndex]
-                                PlaybackPrefs.saveAccentTheme(this@MainActivity, accentTheme)
-                            }
+                        sortMode = sortMode,
+                        onSortModeChange = { mode ->
+                            sortMode = mode
+                            PlaybackPrefs.saveSortMode(this@MainActivity, mode)
+                        },
+                        onDarkThemeChange = { darkTheme = it },
+                        onAccentThemeChange = { theme ->
+                            accentTheme = theme
+                            PlaybackPrefs.saveAccentTheme(this@MainActivity, theme)
                         },
                         onTogglePrivacyMode = {
                             privacyMode = !privacyMode
                             PlaybackPrefs.setPrivacyMode(this@MainActivity, privacyMode)
                         },
-                        onToggleLanguage = {
-                            language = if (language == AppLanguage.FA) AppLanguage.EN else AppLanguage.FA
-                        },
+                        onLanguageChange = { language = it },
                         onToggleHideVideo = { item ->
                             hiddenUris = PlaybackPrefs.toggleHiddenUri(this@MainActivity, item.uri.toString())
                         },
