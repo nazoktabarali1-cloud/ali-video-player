@@ -93,7 +93,9 @@ class MainActivity : ComponentActivity() {
                 if (current != null) {
                     PlayerScreen(
                         video = current,
+                        playlist = if (current.isStream) listOf(current) else videos.ifEmpty { listOf(current) },
                         language = language,
+                        onSelectVideo = { next -> activeVideo = next },
                         onBack = { activeVideo = null }
                     )
                 } else {
