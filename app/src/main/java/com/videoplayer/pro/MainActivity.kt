@@ -10,15 +10,31 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.videoplayer.pro.data.CrashRecoveryHandler
 import com.videoplayer.pro.data.PlaybackPrefs
 import com.videoplayer.pro.data.VideoRepository
+import com.videoplayer.pro.model.AppAccentTheme
 import com.videoplayer.pro.model.AppLanguage
 import com.videoplayer.pro.model.VideoItem
 import com.videoplayer.pro.ui.home.HomeScreen
@@ -29,6 +45,7 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        CrashRecoveryHandler.install(this)
         enableEdgeToEdge()
 
         val requiredPermissions = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -48,9 +65,11 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             var darkTheme by remember { mutableStateOf(true) }
+            var accentTheme by remember { mutableStateOf(PlaybackPrefs.getAccentTheme(this@MainActivity)) }
             var language by remember { mutableStateOf(AppLanguage.FA) }
             var privacyMode by remember { mutableStateOf(PlaybackPrefs.isPrivacyMode(this@MainActivity)) }
             var hiddenUris by remember { mutableStateOf(PlaybackPrefs.getHiddenUris(this@MainActivity)) }
+            var crashReport by remember { mutableStateOf(CrashRecoveryHandler.getLastCrashReport(this@MainActivity)) }
 
             var videos by remember { mutableStateOf<List<VideoItem>>(emptyList()) }
             var audios by remember { mutableStateOf<List<VideoItem>>(emptyList()) }
@@ -102,7 +121,8 @@ class MainActivity : ComponentActivity() {
 
             VideoPlayerTheme(
                 darkTheme = darkTheme,
-                language = language
+                language = language,
+                accentTheme = accentTheme
             ) {
                 val current = activeVideo
                 if (current != null) {
@@ -122,7 +142,16 @@ class MainActivity : ComponentActivity() {
                         darkTheme = darkTheme,
                         privacyMode = privacyMode,
                         language = language,
-                        onToggleTheme = { darkTheme = !darkTheme },
+                        onToggleTheme = {
+                            if (darkTheme) {
+                                darkTheme = false
+                            } else {
+                                darkTheme = true
+                                val nextIndex = (accentTheme.ordinal + 1) % AppAccentTheme.entries.size
+                                accentTheme = AppAccentTheme.entries[nextIndex]
+                                PlaybackPrefs.saveAccentTheme(this@MainActivity, accentTheme)
+                            }
+                        },
                         onTogglePrivacyMode = {
                             privacyMode = !privacyMode
                             PlaybackPrefs.setPrivacyMode(this@MainActivity, privacyMode)
@@ -141,6 +170,42 @@ class MainActivity : ComponentActivity() {
                         onPlayVideo = { item, queue ->
                             activePlaylist = queue
                             activeVideo = item
+                        }
+                    )
+                }
+
+                crashReport?.let { report ->
+                    val isFa = language == AppLanguage.FA
+                    AlertDialog(
+                        onDismissRequest = {
+                            CrashRecoveryHandler.clearLastCrashReport(this@MainActivity)
+                            crashReport = null
+                        },
+                        title = {
+                            Text(if (isFa) "بازیابی پس از خطا" else "Crash Recovery")
+                        },
+                        text = {
+                            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                                Text(
+                                    if (isFa) "در اجرای قبلی خطایی رخ داد. جزئیات گزارش:"
+                                    else "The app encountered an error in the previous session:"
+                                )
+                                Spacer(modifier = Modifier.height(8.dp))
+                                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                    Text(
+                                        text = report,
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                }
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                CrashRecoveryHandler.clearLastCrashReport(this@MainActivity)
+                                crashReport = null
+                            }) {
+                                Text(if (isFa) "پاک کردن و ادامه" else "Clear & Continue")
+                            }
                         }
                     )
                 }
