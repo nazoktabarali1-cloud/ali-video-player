@@ -137,6 +137,7 @@ fun HomeScreen(
     var showStreamDialog by remember { mutableStateOf(false) }
     var streamUrl by remember { mutableStateOf("") }
     var subtitleSizeSp by remember { mutableFloatStateOf(PlaybackPrefs.getSubtitleSize(context)) }
+    var persistPlayerSettings by remember { mutableStateOf(PlaybackPrefs.isPersistPlayerSettings(context)) }
 
     var playlists by remember { mutableStateOf(PlaylistStorage.loadPlaylists(context)) }
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
@@ -224,7 +225,7 @@ fun HomeScreen(
                     val title = when {
                         activeTab == HomeTab.FOLDERS && selectedFolder != null -> selectedFolder!!
                         activeTab == HomeTab.PLAYLISTS && activePlaylist != null -> activePlaylist.name
-                        else -> "Ali Video Player"
+                        else -> "Ali Player"
                     }
                     Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 },
@@ -517,7 +518,6 @@ fun HomeScreen(
             title = { Text(if (isFa) "تنظیمات" else "Settings") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    // Language
                     Text(if (isFa) "زبان برنامه" else "Language", style = MaterialTheme.typography.labelLarge)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(
@@ -532,7 +532,6 @@ fun HomeScreen(
                         )
                     }
 
-                    // Dark Mode
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -545,7 +544,6 @@ fun HomeScreen(
                         )
                     }
 
-                    // Accent Theme
                     Text(if (isFa) "رنگ اصلی" else "Accent Color", style = MaterialTheme.typography.labelLarge)
                     Row(
                         modifier = Modifier
@@ -572,7 +570,28 @@ fun HomeScreen(
                         }
                     }
 
-                    // Privacy Mode
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(if (isFa) "حفظ دائمی تنظیمات پخش" else "Always Remember Player Settings")
+                            Text(
+                                text = if (isFa) "اکولایزر، فیلتر تصویر، سرعت و نسبت تصویر" else "EQ, image filters, speed & aspect ratio",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
+                            )
+                        }
+                        Switch(
+                            checked = persistPlayerSettings,
+                            onCheckedChange = { enabled ->
+                                persistPlayerSettings = enabled
+                                PlaybackPrefs.setPersistPlayerSettings(context, enabled)
+                            }
+                        )
+                    }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -592,7 +611,6 @@ fun HomeScreen(
                         )
                     }
 
-                    // Default Subtitle Size
                     Column {
                         Text(
                             if (isFa) "اندازه زیرنویس: ${subtitleSizeSp.toInt()}sp"
@@ -606,6 +624,20 @@ fun HomeScreen(
                             },
                             valueRange = 12f..34f
                         )
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            PlaybackPrefs.resetAllPlayerSettings(context)
+                            Toast.makeText(
+                                context,
+                                if (isFa) "تنظیمات اکولایزر، تصویر و پخش بازنشانی شد" else "Player settings reset to default",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(if (isFa) "بازنشانی تنظیمات ذخیره شده پخش" else "Reset Saved Player Settings")
                     }
                 }
             },
