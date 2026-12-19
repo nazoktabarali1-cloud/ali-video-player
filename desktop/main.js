@@ -4,12 +4,32 @@ const fs = require('fs');
 
 let mainWindow = null;
 
+function getCrashFilePath() {
+  return path.join(app.getPath('userData'), 'last_crash_report.txt');
+}
+
+function recordCrash(err, source = 'main') {
+  try {
+    const content = [
+      `Time: ${new Date().toISOString()}`,
+      `Source: ${source}`,
+      `Error: ${err && err.stack ? err.stack : String(err)}`
+    ].join('\n');
+    fs.writeFileSync(getCrashFilePath(), content.slice(0, 3000), 'utf-8');
+  } catch {
+    // ignore file write failure during crash
+  }
+}
+
+process.on('uncaughtException', (err) => recordCrash(err, 'uncaughtException'));
+process.on('unhandledRejection', (reason) => recordCrash(reason, 'unhandledRejection'));
+
 function createWindow() {
   mainWindow = new BrowserWindow({
-    width: 1240,
-    height: 760,
-    minWidth: 900,
-    minHeight: 580,
+    width: 1280,
+    height: 780,
+    minWidth: 920,
+    minHeight: 600,
     frame: false,
     title: 'Ali Player',
     backgroundColor: '#0b0e17',
@@ -51,6 +71,28 @@ ipcMain.on('win-maximize', () => {
   else mainWindow.maximize();
 });
 ipcMain.on('win-close', () => mainWindow?.close());
+
+// Crash Recovery IPC
+ipcMain.handle('get-crash-report', async () => {
+  try {
+    const file = getCrashFilePath();
+    if (!fs.existsSync(file)) return null;
+    const text = fs.readFileSync(file, 'utf-8');
+    return text.trim() || null;
+  } catch {
+    return null;
+  }
+});
+
+ipcMain.handle('clear-crash-report', async () => {
+  try {
+    const file = getCrashFilePath();
+    if (fs.existsSync(file)) fs.unlinkSync(file);
+  } catch {
+    // ignore
+  }
+  return true;
+});
 
 // Open Media Files
 ipcMain.handle('open-media-dialog', async () => {
@@ -124,12 +166,12 @@ ipcMain.handle('open-folder-dialog', async () => {
   return collected;
 });
 
-// Open External Subtitle
+// Open External Subtitle (SRT / VTT / ASS / SSA)
 ipcMain.handle('open-subtitle-dialog', async () => {
   const result = await dialog.showOpenDialog(mainWindow, {
     title: 'Select Subtitle File',
     properties: ['openFile'],
-    filters: [{ name: 'Subtitles', extensions: ['srt', 'vtt'] }]
+    filters: [{ name: 'Subtitles', extensions: ['srt', 'vtt', 'ass', 'ssa'] }]
   });
   if (result.canceled || !result.filePaths.length) return null;
   const filePath = result.filePaths[0];
