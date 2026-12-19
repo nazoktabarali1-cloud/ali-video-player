@@ -24,6 +24,7 @@ import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Folder
@@ -44,6 +45,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -51,7 +53,9 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RangeSlider
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Tab
@@ -64,6 +68,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -74,6 +79,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.videoplayer.pro.data.MediaDetails
+import com.videoplayer.pro.data.MediaEditorHelper
 import com.videoplayer.pro.data.PlaybackPrefs
 import com.videoplayer.pro.data.PlaylistStorage
 import com.videoplayer.pro.data.VideoRepository
@@ -82,6 +88,7 @@ import com.videoplayer.pro.model.CustomPlaylist
 import com.videoplayer.pro.model.HomeTab
 import com.videoplayer.pro.model.SortMode
 import com.videoplayer.pro.model.VideoItem
+import kotlinx.coroutines.launch
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -104,6 +111,7 @@ fun HomeScreen(
     onPlayVideo: (VideoItem, List<VideoItem>) -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val isFa = language == AppLanguage.FA
 
     var activeTab by remember { mutableStateOf(HomeTab.VIDEOS) }
@@ -120,6 +128,11 @@ fun HomeScreen(
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
     var newPlaylistName by remember { mutableStateOf("") }
     var itemToAddToPlaylist by remember { mutableStateOf<VideoItem?>(null) }
+
+    // Editor dialog (Trim & Extract Audio)
+    var editorItem by remember { mutableStateOf<VideoItem?>(null) }
+    var trimRange by remember { mutableStateOf(0f..1f) }
+    var isProcessingEdit by remember { mutableStateOf(false) }
 
     // Metadata dialog
     var infoItem by remember { mutableStateOf<VideoItem?>(null) }
@@ -476,6 +489,10 @@ fun HomeScreen(
                                 showHideAction = !item.isAudio && activeTab != HomeTab.PLAYLISTS,
                                 inPlaylistView = activeTab == HomeTab.PLAYLISTS && activePlaylist != null,
                                 onClick = { onPlayVideo(item, currentList) },
+                                onEditClick = {
+                                    editorItem = item
+                                    trimRange = 0f..1f
+                                },
                                 onAddToPlaylistClick = { itemToAddToPlaylist = item },
                                 onRemoveFromPlaylistClick = {
                                     activePlaylist?.let { pl ->
@@ -494,6 +511,129 @@ fun HomeScreen(
                 }
             }
         }
+    }
+
+    // Video Trim & Audio Extraction Dialog
+    editorItem?.let { item ->
+        val totalMs = item.durationMs.coerceAtLeast(1000L)
+        val startMs = (trimRange.start * totalMs).toLong()
+        val endMs = (trimRange.endInclusive * totalMs).toLong()
+
+        AlertDialog(
+            onDismissRequest = { if (!isProcessingEdit) editorItem = null },
+            title = { Text(if (isFa) "برش ویدیو و استخراج صدا" else "Trim & Extract Audio") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        text = item.title,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.titleSmall
+                    )
+
+                    if (isProcessingEdit) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(24.dp))
+                            Text(if (isFa) "در حال پردازش..." else "Processing...")
+                        }
+                    } else {
+                        if (item.durationMs > 0L) {
+                            Text(
+                                text = if (isFa) "بازه برش ویدیو:" else "Trim range:",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                Column {
+                                    RangeSlider(
+                                        value = trimRange,
+                                        onValueChange = { trimRange = it }
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(formatDuration(startMs), style = MaterialTheme.typography.labelSmall)
+                                        Text(formatDuration(endMs), style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                            }
+                            Button(
+                                onClick = {
+                                    isProcessingEdit = true
+                                    scope.launch {
+                                        val res = MediaEditorHelper.trimVideo(
+                                            context = context,
+                                            inputUri = item.uri,
+                                            startMs = startMs,
+                                            endMs = endMs
+                                        )
+                                        isProcessingEdit = false
+                                        val msg = res.fold(
+                                            onSuccess = { path ->
+                                                onRefresh()
+                                                editorItem = null
+                                                if (isFa) "ذخیره شد: $path" else "Saved: $path"
+                                            },
+                                            onFailure = { err ->
+                                                if (isFa) "خطا در برش: ${err.localizedMessage ?: "نامشخص"}"
+                                                else "Trim failed: ${err.localizedMessage ?: "Unknown"}"
+                                            }
+                                        )
+                                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Default.ContentCut, contentDescription = null)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(if (isFa) "ذخیره ویدیوی برش‌خورده (MP4)" else "Save Trimmed Video (MP4)")
+                            }
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                isProcessingEdit = true
+                                scope.launch {
+                                    val res = MediaEditorHelper.extractAudio(
+                                        context = context,
+                                        inputUri = item.uri
+                                    )
+                                    isProcessingEdit = false
+                                    val msg = res.fold(
+                                        onSuccess = { path ->
+                                            onRefresh()
+                                            editorItem = null
+                                            if (isFa) "صدا استخراج شد: $path" else "Audio saved: $path"
+                                        },
+                                        onFailure = { err ->
+                                            if (isFa) "خطا در استخراج صدا: ${err.localizedMessage ?: "نامشخص"}"
+                                            else "Extract failed: ${err.localizedMessage ?: "Unknown"}"
+                                        }
+                                    )
+                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.MusicNote, contentDescription = null)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(if (isFa) "استخراج صدا (M4A)" else "Extract Audio (M4A)")
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !isProcessingEdit,
+                    onClick = { editorItem = null }
+                ) {
+                    Text(if (isFa) "بستن" else "Close")
+                }
+            }
+        )
     }
 
     if (showCreatePlaylistDialog) {
@@ -828,6 +968,7 @@ private fun MediaRowCard(
     showHideAction: Boolean,
     inPlaylistView: Boolean,
     onClick: () -> Unit,
+    onEditClick: () -> Unit,
     onAddToPlaylistClick: () -> Unit,
     onRemoveFromPlaylistClick: () -> Unit,
     onInfoClick: () -> Unit,
@@ -843,16 +984,16 @@ private fun MediaRowCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 10.dp),
+                .padding(horizontal = 8.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
                 imageVector = if (item.isAudio) Icons.Default.MusicNote else Icons.Default.PlayCircle,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(38.dp)
+                modifier = Modifier.size(36.dp)
             )
-            Spacer(modifier = Modifier.width(10.dp))
+            Spacer(modifier = Modifier.width(8.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = item.title,
@@ -868,6 +1009,15 @@ private fun MediaRowCard(
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            if (!item.isAudio) {
+                IconButton(onClick = onEditClick) {
+                    Icon(
+                        imageVector = Icons.Default.ContentCut,
+                        contentDescription = "Trim or Extract Audio",
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }
