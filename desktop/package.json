@@ -1,6 +1,6 @@
 {
   "name": "ali-player-desktop",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Ali Player - Modern Video & Audio Player for Windows",
   "main": "main.js",
   "scripts": {
