@@ -47,3 +47,10 @@ enum class AppAccentTheme {
     AMBER,
     ROSE
 }
+
+enum class VideoFilterPreset {
+    NORMAL,
+    GRAYSCALE,
+    WARM,
+    COOL
+}
