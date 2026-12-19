@@ -5,6 +5,7 @@ import android.app.PictureInPictureParams
 import android.content.ComponentName
 import android.content.Context
 import android.content.pm.ActivityInfo
+import android.graphics.Bitmap
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.RenderEffect
@@ -22,7 +23,9 @@ import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -68,6 +71,8 @@ import androidx.compose.material.icons.filled.SubtitlesOff
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -95,10 +100,20 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -123,6 +138,7 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.videoplayer.pro.data.FrameCaptureHelper
 import com.videoplayer.pro.data.PlaybackPrefs
+import com.videoplayer.pro.data.ThumbnailLoader
 import com.videoplayer.pro.model.AppLanguage
 import com.videoplayer.pro.model.VideoItem
 import com.videoplayer.pro.service.PlaybackService
@@ -153,6 +169,9 @@ fun PlayerScreen(
     val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
     val maxVolume = remember { audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
     val isFa = language == AppLanguage.FA
+    val focusRequester = remember { FocusRequester() }
+
+    var albumArt by remember(video.uri) { mutableStateOf<Bitmap?>(null) }
 
     var viewSize by remember { mutableStateOf(IntSize.Zero) }
     var showControls by remember { mutableStateOf(true) }
@@ -213,9 +232,6 @@ fun PlayerScreen(
     val eqBandFreqs = remember { mutableStateListOf<String>() }
     var equalizerInstance by remember { mutableStateOf<Equalizer?>(null) }
 
-    // Background Play flag
-    var backgroundPlayEnabled by remember { mutableStateOf(true) }
-
     // Gesture HUD feedback
     var gestureHudText by remember { mutableStateOf<String?>(null) }
     var gestureHudKind by remember { mutableStateOf("seek") }
@@ -262,20 +278,35 @@ fun PlayerScreen(
         if (prevItem != null) onSelectVideo(prevItem)
     }
 
-    // Bind MediaSessionService so background playback notification stays active
-    var mediaController by remember { mutableStateOf<MediaController?>(null) }
+    LaunchedEffect(video.uri, video.isAudio) {
+        albumArt = if (video.isAudio) {
+            ThumbnailLoader.loadThumbnail(
+                context = context,
+                uri = video.uri,
+                isAudio = true,
+                sizePx = 512
+            )
+        } else {
+            null
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        runCatching { focusRequester.requestFocus() }
+    }
+
+    // Bind MediaSessionService for background playback notification support
     DisposableEffect(Unit) {
         val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
         val future = MediaController.Builder(context, token).buildAsync()
         future.addListener(
             {
-                runCatching { mediaController = future.get() }
+                runCatching { future.get() }
             },
             ContextCompat.getMainExecutor(context)
         )
         onDispose {
             MediaController.releaseFuture(future)
-            mediaController = null
         }
     }
 
@@ -371,11 +402,7 @@ fun PlayerScreen(
             runCatching { equalizerInstance?.release() }
             equalizerInstance = null
             exoPlayer.removeListener(listener)
-            if (!backgroundPlayEnabled) {
-                exoPlayer.release()
-            } else {
-                exoPlayer.release()
-            }
+            exoPlayer.release()
             activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
@@ -430,6 +457,94 @@ fun PlayerScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
+            .focusRequester(focusRequester)
+            .focusable()
+            .onPreviewKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                when (event.key) {
+                    Key.Spacebar, Key.K -> {
+                        if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                        gestureHudKind = "seek"
+                        gestureHudText = if (exoPlayer.isPlaying) "Play" else "Pause"
+                        true
+                    }
+                    Key.DirectionLeft, Key.J -> {
+                        exoPlayer.seekTo((exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L))
+                        gestureHudKind = "seek"
+                        gestureHudText = "-10s"
+                        true
+                    }
+                    Key.DirectionRight, Key.L -> {
+                        val target = exoPlayer.currentPosition + 10_000L
+                        exoPlayer.seekTo(if (totalDuration > 0) target.coerceAtMost(totalDuration) else target)
+                        gestureHudKind = "seek"
+                        gestureHudText = "+10s"
+                        true
+                    }
+                    Key.DirectionUp -> {
+                        val cur = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                        val next = (cur + 1).coerceAtMost(maxVolume)
+                        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0)
+                        gestureHudKind = "volume"
+                        gestureHudText = "${(next * 100 / maxVolume)}%"
+                        true
+                    }
+                    Key.DirectionDown -> {
+                        val cur = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                        val next = (cur - 1).coerceAtLeast(0)
+                        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0)
+                        gestureHudKind = "volume"
+                        gestureHudText = "${(next * 100 / maxVolume)}%"
+                        true
+                    }
+                    Key.M -> {
+                        isMuted = !isMuted
+                        exoPlayer.volume = if (isMuted) 0f else 1f
+                        gestureHudKind = "volume"
+                        gestureHudText = if (isMuted) "Muted" else "Unmuted"
+                        true
+                    }
+                    Key.F -> {
+                        if (!video.isAudio) {
+                            isLandscape = !isLandscape
+                            activity?.requestedOrientation = if (isLandscape) {
+                                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                            } else {
+                                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                            }
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    Key.R -> {
+                        isLooping = !isLooping
+                        exoPlayer.repeatMode = if (isLooping) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+                        gestureHudKind = "seek"
+                        gestureHudText = if (isLooping) "Loop ON" else "Loop OFF"
+                        true
+                    }
+                    Key.S -> {
+                        isShuffle = !isShuffle
+                        gestureHudKind = "seek"
+                        gestureHudText = if (isShuffle) "Shuffle ON" else "Shuffle OFF"
+                        true
+                    }
+                    Key.N -> {
+                        playNext()
+                        true
+                    }
+                    Key.P -> {
+                        playPrevious()
+                        true
+                    }
+                    Key.Escape -> {
+                        onBack()
+                        true
+                    }
+                    else -> false
+                }
+            }
             .onSizeChanged { viewSize = it }
             .pointerInput(isLocked, viewSize, exoPlayer) {
                 detectTapGestures(
@@ -530,22 +645,58 @@ fun PlayerScreen(
                     ),
                 contentAlignment = Alignment.Center
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(
-                        imageVector = Icons.Default.MusicNote,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(110.dp)
-                    )
-                    Spacer(modifier = Modifier.height(14.dp))
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.padding(horizontal = 28.dp)
+                ) {
+                    Card(
+                        shape = RoundedCornerShape(24.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFF232B42)),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 10.dp),
+                        modifier = Modifier.size(220.dp)
+                    ) {
+                        val art = albumArt
+                        if (art != null && !art.isRecycled) {
+                            Image(
+                                bitmap = art.asImageBitmap(),
+                                contentDescription = video.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(RoundedCornerShape(24.dp))
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.MusicNote,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(96.dp)
+                                )
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(20.dp))
                     Text(
                         text = video.title,
                         color = Color.White,
                         style = MaterialTheme.typography.titleMedium,
                         maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 24.dp)
+                        overflow = TextOverflow.Ellipsis
                     )
+                    if (!video.artist.isNullOrBlank() && video.artist != "<unknown>") {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = video.artist,
+                            color = Color.White.copy(alpha = 0.72f),
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         } else {
