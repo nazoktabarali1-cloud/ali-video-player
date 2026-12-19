@@ -17,6 +17,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
+import com.videoplayer.pro.data.PlaybackPrefs
 import com.videoplayer.pro.data.VideoRepository
 import com.videoplayer.pro.model.AppLanguage
 import com.videoplayer.pro.model.VideoItem
@@ -30,36 +31,48 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
-        val mediaPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            Manifest.permission.READ_MEDIA_VIDEO
+        val requiredPermissions = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            arrayOf(
+                Manifest.permission.READ_MEDIA_VIDEO,
+                Manifest.permission.READ_MEDIA_AUDIO
+            )
         } else {
-            Manifest.permission.READ_EXTERNAL_STORAGE
+            arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
+
+        fun checkAllPermissions(): Boolean {
+            return requiredPermissions.any {
+                ContextCompat.checkSelfPermission(this, it) == PackageManager.PERMISSION_GRANTED
+            }
         }
 
         setContent {
             var darkTheme by remember { mutableStateOf(true) }
             var language by remember { mutableStateOf(AppLanguage.FA) }
+            var privacyMode by remember { mutableStateOf(PlaybackPrefs.isPrivacyMode(this@MainActivity)) }
+            var hiddenUris by remember { mutableStateOf(PlaybackPrefs.getHiddenUris(this@MainActivity)) }
+
             var videos by remember { mutableStateOf<List<VideoItem>>(emptyList()) }
+            var audios by remember { mutableStateOf<List<VideoItem>>(emptyList()) }
             var activeVideo by remember { mutableStateOf<VideoItem?>(null) }
-            var hasPermission by remember {
-                mutableStateOf(
-                    ContextCompat.checkSelfPermission(
-                        this@MainActivity,
-                        mediaPermission
-                    ) == PackageManager.PERMISSION_GRANTED
-                )
-            }
+            var activePlaylist by remember { mutableStateOf<List<VideoItem>>(emptyList()) }
+            var hasPermission by remember { mutableStateOf(checkAllPermissions()) }
 
             val scope = rememberCoroutineScope()
 
+            fun reloadMedia() {
+                scope.launch {
+                    videos = VideoRepository.loadDeviceVideos(this@MainActivity)
+                    audios = VideoRepository.loadDeviceAudios(this@MainActivity)
+                }
+            }
+
             val permissionLauncher = rememberLauncherForActivityResult(
-                contract = ActivityResultContracts.RequestPermission()
-            ) { granted ->
-                hasPermission = granted
-                if (granted) {
-                    scope.launch {
-                        videos = VideoRepository.loadDeviceVideos(this@MainActivity)
-                    }
+                contract = ActivityResultContracts.RequestMultiplePermissions()
+            ) { result ->
+                hasPermission = result.values.any { it }
+                if (hasPermission) {
+                    reloadMedia()
                 }
             }
 
@@ -67,21 +80,23 @@ class MainActivity : ComponentActivity() {
                 contract = ActivityResultContracts.OpenDocument()
             ) { uri: Uri? ->
                 if (uri != null) {
-                    activeVideo = VideoItem(
+                    val picked = VideoItem(
                         id = System.currentTimeMillis(),
-                        title = uri.lastPathSegment?.substringAfterLast('/') ?: "Selected Video",
+                        title = uri.lastPathSegment?.substringAfterLast('/') ?: "Selected Media",
                         uri = uri,
                         durationMs = 0L,
                         sizeBytes = 0L,
                         dateAddedSec = System.currentTimeMillis() / 1000L,
                         folderName = "Local"
                     )
+                    activePlaylist = listOf(picked)
+                    activeVideo = picked
                 }
             }
 
             LaunchedEffect(hasPermission) {
                 if (hasPermission) {
-                    videos = VideoRepository.loadDeviceVideos(this@MainActivity)
+                    reloadMedia()
                 }
             }
 
@@ -93,7 +108,7 @@ class MainActivity : ComponentActivity() {
                 if (current != null) {
                     PlayerScreen(
                         video = current,
-                        playlist = if (current.isStream) listOf(current) else videos.ifEmpty { listOf(current) },
+                        playlist = activePlaylist.ifEmpty { listOf(current) },
                         language = language,
                         onSelectVideo = { next -> activeVideo = next },
                         onBack = { activeVideo = null }
@@ -101,23 +116,32 @@ class MainActivity : ComponentActivity() {
                 } else {
                     HomeScreen(
                         videos = videos,
+                        audios = audios,
+                        hiddenUris = hiddenUris,
                         hasPermission = hasPermission,
                         darkTheme = darkTheme,
+                        privacyMode = privacyMode,
                         language = language,
                         onToggleTheme = { darkTheme = !darkTheme },
+                        onTogglePrivacyMode = {
+                            privacyMode = !privacyMode
+                            PlaybackPrefs.setPrivacyMode(this@MainActivity, privacyMode)
+                        },
                         onToggleLanguage = {
                             language = if (language == AppLanguage.FA) AppLanguage.EN else AppLanguage.FA
                         },
-                        onRequestPermission = { permissionLauncher.launch(mediaPermission) },
-                        onRefresh = {
-                            scope.launch {
-                                videos = VideoRepository.loadDeviceVideos(this@MainActivity)
-                            }
+                        onToggleHideVideo = { item ->
+                            hiddenUris = PlaybackPrefs.toggleHiddenUri(this@MainActivity, item.uri.toString())
                         },
+                        onRequestPermission = { permissionLauncher.launch(requiredPermissions) },
+                        onRefresh = { reloadMedia() },
                         onPickFile = {
-                            filePickerLauncher.launch(arrayOf("video/*"))
+                            filePickerLauncher.launch(arrayOf("video/*", "audio/*"))
                         },
-                        onPlayVideo = { video -> activeVideo = video }
+                        onPlayVideo = { item, queue ->
+                            activePlaylist = queue
+                            activeVideo = item
+                        }
                     )
                 }
             }
