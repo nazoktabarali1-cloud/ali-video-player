@@ -52,6 +52,7 @@ import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.MusicNote
@@ -89,6 +90,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -125,19 +127,20 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.videoplayer.pro.data.FrameCaptureHelper
 import com.videoplayer.pro.data.PlaybackPrefs
+import com.videoplayer.pro.data.SubtitleDelayHelper
 import com.videoplayer.pro.data.ThumbnailLoader
 import com.videoplayer.pro.model.AppLanguage
 import com.videoplayer.pro.model.VideoItem
@@ -171,6 +174,10 @@ fun PlayerScreen(
     val isFa = language == AppLanguage.FA
     val focusRequester = remember { FocusRequester() }
 
+    val serviceAudioSessionId by PlaybackService.audioSessionId.collectAsState()
+
+    var controller by remember { mutableStateOf<MediaController?>(null) }
+    var backgroundPlayEnabled by remember { mutableStateOf(video.isAudio) }
     var albumArt by remember(video.uri) { mutableStateOf<Bitmap?>(null) }
 
     var viewSize by remember { mutableStateOf(IntSize.Zero) }
@@ -217,7 +224,7 @@ fun PlayerScreen(
     var externalSubtitleUri by remember(video.uri) { mutableStateOf<Uri?>(null) }
     var subtitlesEnabled by remember { mutableStateOf(true) }
     var subtitleSizeSp by remember { mutableFloatStateOf(PlaybackPrefs.getSubtitleSize(context)) }
-    var subtitleDelayMs by remember { mutableLongStateOf(0L) }
+    var subtitleDelayMs by remember(video.uri) { mutableLongStateOf(0L) }
     var showSubtitleMenu by remember { mutableStateOf(false) }
     var showAudioTrackMenu by remember { mutableStateOf(false) }
     var currentTracks by remember { mutableStateOf(Tracks.EMPTY) }
@@ -246,6 +253,7 @@ fun PlayerScreen(
     ) { uri: Uri? ->
         if (uri != null) {
             externalSubtitleUri = uri
+            subtitleDelayMs = 0L
             subtitlesEnabled = true
         }
     }
@@ -278,61 +286,6 @@ fun PlayerScreen(
         if (prevItem != null) onSelectVideo(prevItem)
     }
 
-    LaunchedEffect(video.uri, video.isAudio) {
-        albumArt = if (video.isAudio) {
-            ThumbnailLoader.loadThumbnail(
-                context = context,
-                uri = video.uri,
-                isAudio = true,
-                sizePx = 512
-            )
-        } else {
-            null
-        }
-    }
-
-    LaunchedEffect(Unit) {
-        runCatching { focusRequester.requestFocus() }
-    }
-
-    // Bind MediaSessionService for background playback notification support
-    DisposableEffect(Unit) {
-        val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
-        val future = MediaController.Builder(context, token).buildAsync()
-        future.addListener(
-            {
-                runCatching { future.get() }
-            },
-            ContextCompat.getMainExecutor(context)
-        )
-        onDispose {
-            MediaController.releaseFuture(future)
-        }
-    }
-
-    val exoPlayer = remember(video.uri, externalSubtitleUri) {
-        val resumePos = PlaybackPrefs.getPosition(context, video.uri.toString())
-        val itemBuilder = MediaItem.Builder().setUri(video.uri)
-        externalSubtitleUri?.let { subUri ->
-            val mime = guessSubtitleMimeType(context, subUri)
-            val subConfig = MediaItem.SubtitleConfiguration.Builder(subUri)
-                .setMimeType(mime)
-                .setLanguage(if (isFa) "fa" else "en")
-                .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
-                .build()
-            itemBuilder.setSubtitleConfigurations(listOf(subConfig))
-        }
-
-        ExoPlayer.Builder(context).build().apply {
-            setMediaItem(itemBuilder.build(), resumePos)
-            setPlaybackSpeed(speed)
-            repeatMode = if (isLooping) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
-            volume = if (isMuted) 0f else 1f
-            prepare()
-            playWhenReady = true
-        }
-    }
-
     fun initEqualizerIfNeeded(sessionId: Int) {
         if (sessionId == C.AUDIO_SESSION_ID_UNSET || equalizerInstance != null) return
         runCatching {
@@ -354,8 +307,111 @@ fun PlayerScreen(
         }
     }
 
-    DisposableEffect(exoPlayer) {
+    // Load album art for audio files
+    LaunchedEffect(video.uri, video.isAudio) {
+        albumArt = if (video.isAudio) {
+            ThumbnailLoader.loadThumbnail(
+                context = context,
+                uri = video.uri,
+                isAudio = true,
+                sizePx = 512
+            )
+        } else {
+            null
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        runCatching { focusRequester.requestFocus() }
+    }
+
+    // Connect directly to PlaybackService MediaSession
+    DisposableEffect(Unit) {
         activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
+        val future = MediaController.Builder(context, token).buildAsync()
+        future.addListener(
+            {
+                runCatching {
+                    controller = future.get()
+                }
+            },
+            ContextCompat.getMainExecutor(context)
+        )
+        onDispose {
+            val activeController = controller
+            if (activeController != null) {
+                PlaybackPrefs.savePosition(
+                    context,
+                    video.uri.toString(),
+                    activeController.currentPosition,
+                    activeController.duration.coerceAtLeast(totalDuration)
+                )
+                if (!backgroundPlayEnabled) {
+                    activeController.pause()
+                }
+            }
+            runCatching { equalizerInstance?.release() }
+            equalizerInstance = null
+            MediaController.releaseFuture(future)
+            controller = null
+            activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+    }
+
+    // Load media & apply real shifted subtitle file when video/subtitle/delay changes
+    LaunchedEffect(controller, video.uri, externalSubtitleUri, subtitleDelayMs) {
+        val player = controller ?: return@LaunchedEffect
+        val isReloadingSameVideo = player.currentMediaItem?.localConfiguration?.uri == video.uri
+        val startPosition = if (isReloadingSameVideo) {
+            player.currentPosition.coerceAtLeast(0L)
+        } else {
+            PlaybackPrefs.getPosition(context, video.uri.toString())
+        }
+        val wasPlaying = if (isReloadingSameVideo) player.playWhenReady else true
+
+        val itemBuilder = MediaItem.Builder()
+            .setUri(video.uri)
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle(video.title)
+                    .setArtist(video.artist?.takeIf { it.isNotBlank() && it != "<unknown>" })
+                    .build()
+            )
+
+        externalSubtitleUri?.let { origSubUri ->
+            val ext = guessSubtitleExtension(context, origSubUri)
+            val mime = guessSubtitleMimeType(context, origSubUri)
+            val effectiveSubUri = if (subtitleDelayMs != 0L) {
+                SubtitleDelayHelper.createShiftedSubtitleUri(
+                    context = context,
+                    sourceUri = origSubUri,
+                    delayMs = subtitleDelayMs,
+                    extension = ext
+                ) ?: origSubUri
+            } else {
+                origSubUri
+            }
+            val subConfig = MediaItem.SubtitleConfiguration.Builder(effectiveSubUri)
+                .setMimeType(mime)
+                .setLanguage(if (isFa) "fa" else "en")
+                .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                .build()
+            itemBuilder.setSubtitleConfigurations(listOf(subConfig))
+        }
+
+        player.setMediaItem(itemBuilder.build(), startPosition)
+        player.setPlaybackSpeed(speed)
+        player.repeatMode = if (isLooping) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+        player.volume = if (isMuted) 0f else 1f
+        player.prepare()
+        player.playWhenReady = wasPlaying
+    }
+
+    // Listen to MediaController playback events
+    DisposableEffect(controller) {
+        val player = controller ?: return@DisposableEffect onDispose {}
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
@@ -365,16 +421,11 @@ fun PlayerScreen(
                 currentTracks = tracks
             }
 
-            override fun onAudioSessionIdChanged(audioSessionId: Int) {
-                initEqualizerIfNeeded(audioSessionId)
-            }
-
             override fun onPlaybackStateChanged(playbackState: Int) {
                 isBuffering = playbackState == Player.STATE_BUFFERING
                 if (playbackState == Player.STATE_READY) {
-                    totalDuration = exoPlayer.duration.coerceAtLeast(0L)
+                    totalDuration = player.duration.coerceAtLeast(0L)
                     errorText = null
-                    initEqualizerIfNeeded(exoPlayer.audioSessionId)
                 } else if (playbackState == Player.STATE_ENDED && !isLooping) {
                     PlaybackPrefs.savePosition(context, video.uri.toString(), 0L, totalDuration)
                     playNext()
@@ -390,51 +441,49 @@ fun PlayerScreen(
                 }
             }
         }
-        exoPlayer.addListener(listener)
-
+        player.addListener(listener)
+        isPlaying = player.isPlaying
+        currentTracks = player.currentTracks
         onDispose {
-            PlaybackPrefs.savePosition(
-                context,
-                video.uri.toString(),
-                exoPlayer.currentPosition,
-                exoPlayer.duration.coerceAtLeast(totalDuration)
-            )
-            runCatching { equalizerInstance?.release() }
-            equalizerInstance = null
-            exoPlayer.removeListener(listener)
-            exoPlayer.release()
-            activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            player.removeListener(listener)
         }
     }
 
-    LaunchedEffect(exoPlayer, subtitlesEnabled) {
-        exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+    LaunchedEffect(controller, subtitlesEnabled) {
+        val player = controller ?: return@LaunchedEffect
+        player.trackSelectionParameters = player.trackSelectionParameters
             .buildUpon()
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !subtitlesEnabled)
             .build()
     }
 
+    LaunchedEffect(serviceAudioSessionId) {
+        if (serviceAudioSessionId != C.AUDIO_SESSION_ID_UNSET) {
+            initEqualizerIfNeeded(serviceAudioSessionId)
+        }
+    }
+
     // Periodic progress, A-B repeat loop & resume save
-    LaunchedEffect(exoPlayer, isPlaying, isSeeking, pointAMs, pointBMs) {
+    LaunchedEffect(controller, isPlaying, isSeeking, pointAMs, pointBMs) {
+        val player = controller ?: return@LaunchedEffect
         var tick = 0
         while (true) {
             if (!isSeeking) {
-                val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                val pos = player.currentPosition.coerceAtLeast(0L)
                 currentPos = pos
-                val dur = exoPlayer.duration
+                val dur = player.duration
                 if (dur > 0) totalDuration = dur
                 sliderPos = if (totalDuration > 0) pos.toFloat() / totalDuration.toFloat() else 0f
 
                 val a = pointAMs
                 val b = pointBMs
                 if (a != null && b != null && b > a && pos >= b) {
-                    exoPlayer.seekTo(a)
+                    player.seekTo(a)
                 }
             }
             tick++
             if (tick % 10 == 0 && totalDuration > 0) {
-                PlaybackPrefs.savePosition(context, video.uri.toString(), exoPlayer.currentPosition, totalDuration)
+                PlaybackPrefs.savePosition(context, video.uri.toString(), player.currentPosition, totalDuration)
             }
             delay(200L)
         }
@@ -460,23 +509,24 @@ fun PlayerScreen(
             .focusRequester(focusRequester)
             .focusable()
             .onPreviewKeyEvent { event ->
+                val player = controller ?: return@onPreviewKeyEvent false
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 when (event.key) {
                     Key.Spacebar, Key.K -> {
-                        if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                        if (player.isPlaying) player.pause() else player.play()
                         gestureHudKind = "seek"
-                        gestureHudText = if (exoPlayer.isPlaying) "Play" else "Pause"
+                        gestureHudText = if (player.isPlaying) "Play" else "Pause"
                         true
                     }
                     Key.DirectionLeft, Key.J -> {
-                        exoPlayer.seekTo((exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L))
+                        player.seekTo((player.currentPosition - 10_000L).coerceAtLeast(0L))
                         gestureHudKind = "seek"
                         gestureHudText = "-10s"
                         true
                     }
                     Key.DirectionRight, Key.L -> {
-                        val target = exoPlayer.currentPosition + 10_000L
-                        exoPlayer.seekTo(if (totalDuration > 0) target.coerceAtMost(totalDuration) else target)
+                        val target = player.currentPosition + 10_000L
+                        player.seekTo(if (totalDuration > 0) target.coerceAtMost(totalDuration) else target)
                         gestureHudKind = "seek"
                         gestureHudText = "+10s"
                         true
@@ -499,7 +549,7 @@ fun PlayerScreen(
                     }
                     Key.M -> {
                         isMuted = !isMuted
-                        exoPlayer.volume = if (isMuted) 0f else 1f
+                        player.volume = if (isMuted) 0f else 1f
                         gestureHudKind = "volume"
                         gestureHudText = if (isMuted) "Muted" else "Unmuted"
                         true
@@ -519,7 +569,7 @@ fun PlayerScreen(
                     }
                     Key.R -> {
                         isLooping = !isLooping
-                        exoPlayer.repeatMode = if (isLooping) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+                        player.repeatMode = if (isLooping) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
                         gestureHudKind = "seek"
                         gestureHudText = if (isLooping) "Loop ON" else "Loop OFF"
                         true
@@ -546,40 +596,43 @@ fun PlayerScreen(
                 }
             }
             .onSizeChanged { viewSize = it }
-            .pointerInput(isLocked, viewSize, exoPlayer) {
+            .pointerInput(isLocked, viewSize, controller) {
                 detectTapGestures(
                     onTap = { showControls = !showControls },
                     onDoubleTap = { offset ->
+                        val player = controller ?: return@detectTapGestures
                         if (isLocked || viewSize.width <= 0) return@detectTapGestures
                         if (offset.x < viewSize.width / 2f) {
-                            exoPlayer.seekTo((exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L))
+                            player.seekTo((player.currentPosition - 10_000L).coerceAtLeast(0L))
                             gestureHudKind = "seek"
                             gestureHudText = "-10s"
                         } else {
-                            val target = exoPlayer.currentPosition + 10_000L
-                            exoPlayer.seekTo(if (totalDuration > 0) target.coerceAtMost(totalDuration) else target)
+                            val target = player.currentPosition + 10_000L
+                            player.seekTo(if (totalDuration > 0) target.coerceAtMost(totalDuration) else target)
                             gestureHudKind = "seek"
                             gestureHudText = "+10s"
                         }
                     }
                 )
             }
-            .pointerInput(isLocked, viewSize, exoPlayer) {
+            .pointerInput(isLocked, viewSize, controller) {
                 if (isLocked) return@pointerInput
                 detectDragGestures(
                     onDragStart = {
+                        val player = controller ?: return@detectDragGestures
                         dragMode = null
                         dragAccumulatedX = 0f
-                        dragStartPosMs = exoPlayer.currentPosition
+                        dragStartPosMs = player.currentPosition
                         val currentB = activity?.window?.attributes?.screenBrightness ?: -1f
                         dragStartBrightness = if (currentB < 0f) 0.5f else currentB
                         dragStartVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / maxVolume
                     },
                     onDragEnd = {
-                        if (dragMode == "seek") {
+                        val player = controller
+                        if (dragMode == "seek" && player != null) {
                             val deltaMs = (dragAccumulatedX / viewSize.width.coerceAtLeast(1) * 90_000f).toLong()
                             val target = (dragStartPosMs + deltaMs).coerceIn(0L, totalDuration.coerceAtLeast(0L))
-                            exoPlayer.seekTo(target)
+                            player.seekTo(target)
                         }
                         dragMode = null
                         gestureHudText = null
@@ -704,12 +757,15 @@ fun PlayerScreen(
                 factory = { ctx ->
                     PlayerView(ctx).apply {
                         useController = false
-                        player = exoPlayer
+                        player = controller
                         resizeMode = resizeModes[resizeModeIndex].first
                         subtitleView?.setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, subtitleSizeSp)
                     }
                 },
                 update = { view ->
+                    if (view.player !== controller) {
+                        view.player = controller
+                    }
                     view.resizeMode = resizeModes[resizeModeIndex].first
                     view.subtitleView?.setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, subtitleSizeSp)
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -831,6 +887,23 @@ fun PlayerScreen(
                             modifier = Modifier.weight(1f)
                         )
 
+                        // Background play toggle
+                        IconButton(onClick = {
+                            backgroundPlayEnabled = !backgroundPlayEnabled
+                            val msg = if (backgroundPlayEnabled) {
+                                if (isFa) "پخش پس‌زمینه فعال شد" else "Background play ON"
+                            } else {
+                                if (isFa) "پخش پس‌زمینه غیرفعال شد" else "Background play OFF"
+                            }
+                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        }) {
+                            Icon(
+                                Icons.Default.Headphones,
+                                contentDescription = "Background Play",
+                                tint = if (backgroundPlayEnabled) MaterialTheme.colorScheme.primary else Color.White
+                            )
+                        }
+
                         if (audioTrackGroups.isNotEmpty()) {
                             Box {
                                 IconButton(onClick = { showAudioTrackMenu = true }) {
@@ -847,12 +920,14 @@ fun PlayerScreen(
                                             DropdownMenuItem(
                                                 text = { Text(label) },
                                                 onClick = {
-                                                    exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
-                                                        .buildUpon()
-                                                        .setOverrideForType(
-                                                            TrackSelectionOverride(group.mediaTrackGroup, listOf(tIdx))
-                                                        )
-                                                        .build()
+                                                    controller?.let { p ->
+                                                        p.trackSelectionParameters = p.trackSelectionParameters
+                                                            .buildUpon()
+                                                            .setOverrideForType(
+                                                                TrackSelectionOverride(group.mediaTrackGroup, listOf(tIdx))
+                                                            )
+                                                            .build()
+                                                    }
                                                     showAudioTrackMenu = false
                                                 }
                                             )
@@ -873,7 +948,7 @@ fun PlayerScreen(
                         }
 
                         IconButton(onClick = {
-                            initEqualizerIfNeeded(exoPlayer.audioSessionId)
+                            initEqualizerIfNeeded(serviceAudioSessionId)
                             showEqualizerDialog = true
                         }) {
                             Icon(
@@ -885,11 +960,12 @@ fun PlayerScreen(
 
                         if (!video.isAudio) {
                             IconButton(onClick = {
+                                val pos = controller?.currentPosition ?: 0L
                                 scope.launch {
                                     val ok = FrameCaptureHelper.saveFrameScreenshot(
                                         context = context,
                                         videoUri = video.uri,
-                                        positionMs = exoPlayer.currentPosition
+                                        positionMs = pos
                                     )
                                     val msg = if (ok) {
                                         if (isFa) "اسکرین‌شات در گالری ذخیره شد" else "Screenshot saved to Gallery"
@@ -948,13 +1024,44 @@ fun PlayerScreen(
                                         }
                                     )
                                     DropdownMenuItem(
-                                        text = { Text(if (isFa) "تاخیر زیرنویس: ${subtitleDelayMs / 1000.0}s (+0.5s)" else "Delay: ${subtitleDelayMs / 1000.0}s (+0.5s)") },
-                                        onClick = { subtitleDelayMs += 500L }
+                                        text = {
+                                            Text(
+                                                if (isFa) "تاخیر زیرنویس (+0.5s): ${subtitleDelayMs / 1000.0}s"
+                                                else "Delay (+0.5s): ${subtitleDelayMs / 1000.0}s"
+                                            )
+                                        },
+                                        onClick = {
+                                            if (externalSubtitleUri != null) {
+                                                subtitleDelayMs += 500L
+                                            } else {
+                                                Toast.makeText(
+                                                    context,
+                                                    if (isFa) "ابتدا زیرنویس خارجی انتخاب کنید" else "Load an external subtitle first",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
+                                        }
                                     )
                                     DropdownMenuItem(
-                                        text = { Text(if (isFa) "کاهش تاخیر (-0.5s)" else "Advance Subtitle (-0.5s)") },
-                                        onClick = { subtitleDelayMs -= 500L }
+                                        text = { Text(if (isFa) "تعجیل زیرنویس (-0.5s)" else "Advance (-0.5s)") },
+                                        onClick = {
+                                            if (externalSubtitleUri != null) {
+                                                subtitleDelayMs -= 500L
+                                            } else {
+                                                Toast.makeText(
+                                                    context,
+                                                    if (isFa) "ابتدا زیرنویس خارجی انتخاب کنید" else "Load an external subtitle first",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
+                                        }
                                     )
+                                    if (subtitleDelayMs != 0L) {
+                                        DropdownMenuItem(
+                                            text = { Text(if (isFa) "ریست تاخیر زیرنویس (0s)" else "Reset Delay (0s)") },
+                                            onClick = { subtitleDelayMs = 0L }
+                                        )
+                                    }
                                 }
                             }
 
@@ -986,13 +1093,17 @@ fun PlayerScreen(
                                 }
                             }
                             IconButton(
-                                onClick = { exoPlayer.seekTo((exoPlayer.currentPosition - 10_000L).coerceAtLeast(0L)) },
+                                onClick = {
+                                    controller?.let { it.seekTo((it.currentPosition - 10_000L).coerceAtLeast(0L)) }
+                                },
                                 modifier = Modifier.size(48.dp)
                             ) {
                                 Icon(Icons.Default.Replay10, contentDescription = "-10s", tint = Color.White, modifier = Modifier.size(34.dp))
                             }
                             IconButton(
-                                onClick = { if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play() },
+                                onClick = {
+                                    controller?.let { if (it.isPlaying) it.pause() else it.play() }
+                                },
                                 modifier = Modifier
                                     .size(72.dp)
                                     .background(Color.White.copy(alpha = 0.2f), RoundedCornerShape(50))
@@ -1006,8 +1117,10 @@ fun PlayerScreen(
                             }
                             IconButton(
                                 onClick = {
-                                    val target = exoPlayer.currentPosition + 10_000L
-                                    exoPlayer.seekTo(if (totalDuration > 0) target.coerceAtMost(totalDuration) else target)
+                                    controller?.let {
+                                        val target = it.currentPosition + 10_000L
+                                        it.seekTo(if (totalDuration > 0) target.coerceAtMost(totalDuration) else target)
+                                    }
                                 },
                                 modifier = Modifier.size(48.dp)
                             ) {
@@ -1035,25 +1148,27 @@ fun PlayerScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 TextButton(onClick = {
-                                    exoPlayer.pause()
-                                    exoPlayer.seekTo((exoPlayer.currentPosition - 33L).coerceAtLeast(0L))
+                                    controller?.let {
+                                        it.pause()
+                                        it.seekTo((it.currentPosition - 33L).coerceAtLeast(0L))
+                                    }
                                 }) {
                                     Text("-1F", color = Color.White)
                                 }
                                 TextButton(onClick = {
-                                    exoPlayer.pause()
-                                    val target = exoPlayer.currentPosition + 33L
-                                    exoPlayer.seekTo(if (totalDuration > 0) target.coerceAtMost(totalDuration) else target)
+                                    controller?.let {
+                                        it.pause()
+                                        val target = it.currentPosition + 33L
+                                        it.seekTo(if (totalDuration > 0) target.coerceAtMost(totalDuration) else target)
+                                    }
                                 }) {
                                     Text("+1F", color = Color.White)
                                 }
                                 TextButton(onClick = {
+                                    val pos = controller?.currentPosition ?: 0L
                                     when {
-                                        pointAMs == null -> pointAMs = exoPlayer.currentPosition
-                                        pointBMs == null -> {
-                                            val cur = exoPlayer.currentPosition
-                                            if (cur > pointAMs!!) pointBMs = cur
-                                        }
+                                        pointAMs == null -> pointAMs = pos
+                                        pointBMs == null -> if (pos > pointAMs!!) pointBMs = pos
                                         else -> {
                                             pointAMs = null
                                             pointBMs = null
@@ -1087,7 +1202,7 @@ fun PlayerScreen(
                                         currentPos = (value * totalDuration).toLong()
                                     },
                                     onValueChangeFinished = {
-                                        exoPlayer.seekTo((sliderPos * totalDuration).toLong())
+                                        controller?.seekTo((sliderPos * totalDuration).toLong())
                                         isSeeking = false
                                     },
                                     colors = SliderDefaults.colors(
@@ -1109,7 +1224,7 @@ fun PlayerScreen(
                         ) {
                             IconButton(onClick = {
                                 isMuted = !isMuted
-                                exoPlayer.volume = if (isMuted) 0f else 1f
+                                controller?.volume = if (isMuted) 0f else 1f
                             }) {
                                 Icon(
                                     if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
@@ -1126,7 +1241,7 @@ fun PlayerScreen(
                             }
                             IconButton(onClick = {
                                 isLooping = !isLooping
-                                exoPlayer.repeatMode = if (isLooping) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+                                controller?.repeatMode = if (isLooping) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
                             }) {
                                 Icon(
                                     if (isLooping) Icons.Default.RepeatOne else Icons.Default.Repeat,
@@ -1147,7 +1262,7 @@ fun PlayerScreen(
                                             text = { Text("${s}x") },
                                             onClick = {
                                                 speed = s
-                                                exoPlayer.setPlaybackSpeed(s)
+                                                controller?.setPlaybackSpeed(s)
                                                 showSpeedMenu = false
                                             }
                                         )
@@ -1376,12 +1491,21 @@ private fun buildColorMatrix(
     return cm
 }
 
-private fun guessSubtitleMimeType(context: Context, uri: Uri): String {
+private fun guessSubtitleExtension(context: Context, uri: Uri): String {
     val name = uri.lastPathSegment?.lowercase(Locale.ROOT) ?: ""
     val mime = context.contentResolver.getType(uri)?.lowercase(Locale.ROOT) ?: ""
     return when {
-        name.endsWith(".vtt") || mime.contains("vtt") -> MimeTypes.TEXT_VTT
-        name.endsWith(".ass") || name.endsWith(".ssa") || mime.contains("ssa") || mime.contains("ass") -> MimeTypes.TEXT_SSA
+        name.endsWith(".vtt") || mime.contains("vtt") -> "vtt"
+        name.endsWith(".ass") || mime.contains("ass") -> "ass"
+        name.endsWith(".ssa") || mime.contains("ssa") -> "ssa"
+        else -> "srt"
+    }
+}
+
+private fun guessSubtitleMimeType(context: Context, uri: Uri): String {
+    return when (guessSubtitleExtension(context, uri)) {
+        "vtt" -> MimeTypes.TEXT_VTT
+        "ass", "ssa" -> MimeTypes.TEXT_SSA
         else -> MimeTypes.APPLICATION_SUBRIP
     }
 }
