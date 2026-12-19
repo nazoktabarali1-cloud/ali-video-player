@@ -1,6 +1,7 @@
 package com.videoplayer.pro.data
 
 import android.content.Context
+import com.videoplayer.pro.model.AppAccentTheme
 import java.security.MessageDigest
 
 object PlaybackPrefs {
@@ -10,6 +11,7 @@ object PlaybackPrefs {
     private const val KEY_PRIVACY_MODE = "privacy_mode"
     private const val KEY_VAULT_PIN_HASH = "vault_pin_hash"
     private const val KEY_HIDDEN_URIS = "hidden_uris"
+    private const val KEY_ACCENT_THEME = "accent_theme"
 
     private fun prefs(context: Context) =
         context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
@@ -45,6 +47,16 @@ object PlaybackPrefs {
 
     fun isPrivacyMode(context: Context): Boolean {
         return prefs(context).getBoolean(KEY_PRIVACY_MODE, false)
+    }
+
+    fun saveAccentTheme(context: Context, theme: AppAccentTheme) {
+        prefs(context).edit().putString(KEY_ACCENT_THEME, theme.name).apply()
+    }
+
+    fun getAccentTheme(context: Context): AppAccentTheme {
+        val raw = prefs(context).getString(KEY_ACCENT_THEME, AppAccentTheme.BLUE.name)
+        return runCatching { AppAccentTheme.valueOf(raw ?: AppAccentTheme.BLUE.name) }
+            .getOrDefault(AppAccentTheme.BLUE)
     }
 
     fun hasVaultPin(context: Context): Boolean {
