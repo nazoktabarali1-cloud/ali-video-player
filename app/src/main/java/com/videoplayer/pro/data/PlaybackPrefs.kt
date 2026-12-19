@@ -2,6 +2,7 @@ package com.videoplayer.pro.data
 
 import android.content.Context
 import com.videoplayer.pro.model.AppAccentTheme
+import com.videoplayer.pro.model.SortMode
 import java.security.MessageDigest
 
 object PlaybackPrefs {
@@ -12,6 +13,7 @@ object PlaybackPrefs {
     private const val KEY_VAULT_PIN_HASH = "vault_pin_hash"
     private const val KEY_HIDDEN_URIS = "hidden_uris"
     private const val KEY_ACCENT_THEME = "accent_theme"
+    private const val KEY_SORT_MODE = "sort_mode"
 
     private fun prefs(context: Context) =
         context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
@@ -57,6 +59,16 @@ object PlaybackPrefs {
         val raw = prefs(context).getString(KEY_ACCENT_THEME, AppAccentTheme.BLUE.name)
         return runCatching { AppAccentTheme.valueOf(raw ?: AppAccentTheme.BLUE.name) }
             .getOrDefault(AppAccentTheme.BLUE)
+    }
+
+    fun saveSortMode(context: Context, mode: SortMode) {
+        prefs(context).edit().putString(KEY_SORT_MODE, mode.name).apply()
+    }
+
+    fun getSortMode(context: Context): SortMode {
+        val raw = prefs(context).getString(KEY_SORT_MODE, SortMode.DATE_DESC.name)
+        return runCatching { SortMode.valueOf(raw ?: SortMode.DATE_DESC.name) }
+            .getOrDefault(SortMode.DATE_DESC)
     }
 
     fun hasVaultPin(context: Context): Boolean {
