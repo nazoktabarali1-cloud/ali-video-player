@@ -5,6 +5,7 @@ import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.pm.ActivityInfo
 import android.media.AudioManager
+import android.media.audiofx.Equalizer
 import android.net.Uri
 import android.os.Build
 import android.util.TypedValue
@@ -26,6 +27,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -36,11 +38,13 @@ import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.BrightnessHigh
+import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.PlayArrow
@@ -52,6 +56,8 @@ import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Subtitles
+import androidx.compose.material.icons.filled.SubtitlesOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -60,7 +66,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -68,8 +76,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.material.icons.filled.SubtitlesOff
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -91,7 +99,6 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
-import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
@@ -150,6 +157,16 @@ fun PlayerScreen(
     var subtitlesEnabled by remember { mutableStateOf(true) }
     var subtitleSizeSp by remember { mutableFloatStateOf(PlaybackPrefs.getSubtitleSize(context)) }
     var showSubtitleMenu by remember { mutableStateOf(false) }
+
+    // Equalizer states
+    var showEqualizerDialog by remember { mutableStateOf(false) }
+    var eqEnabled by remember { mutableStateOf(false) }
+    var eqBandsCount by remember { mutableIntStateOf(0) }
+    var eqMinLevel by remember { mutableIntStateOf(-1500) }
+    var eqMaxLevel by remember { mutableIntStateOf(1500) }
+    val eqBandLevels = remember { mutableStateListOf<Float>() }
+    val eqBandFreqs = remember { mutableStateListOf<String>() }
+    var equalizerInstance by remember { mutableStateOf<Equalizer?>(null) }
 
     // Gesture HUD feedback
     var gestureHudText by remember { mutableStateOf<String?>(null) }
@@ -220,6 +237,27 @@ fun PlayerScreen(
         }
     }
 
+    fun initEqualizerIfNeeded(sessionId: Int) {
+        if (sessionId == C.AUDIO_SESSION_ID_UNSET || equalizerInstance != null) return
+        runCatching {
+            val eq = Equalizer(0, sessionId)
+            val range = eq.bandLevelRange
+            eqMinLevel = range[0].toInt()
+            eqMaxLevel = range[1].toInt()
+            val count = eq.numberOfBands.toInt()
+            eqBandsCount = count
+            eqBandLevels.clear()
+            eqBandFreqs.clear()
+            for (i in 0 until count) {
+                eqBandLevels.add(eq.getBandLevel(i.toShort()).toFloat())
+                val hz = eq.getCenterFreq(i.toShort()) / 1000
+                eqBandFreqs.add(if (hz >= 1000) "${hz / 1000}kHz" else "${hz}Hz")
+            }
+            eq.enabled = eqEnabled
+            equalizerInstance = eq
+        }
+    }
+
     DisposableEffect(exoPlayer) {
         activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val listener = object : Player.Listener {
@@ -227,11 +265,16 @@ fun PlayerScreen(
                 isPlaying = playing
             }
 
+            override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                initEqualizerIfNeeded(audioSessionId)
+            }
+
             override fun onPlaybackStateChanged(playbackState: Int) {
                 isBuffering = playbackState == Player.STATE_BUFFERING
                 if (playbackState == Player.STATE_READY) {
                     totalDuration = exoPlayer.duration.coerceAtLeast(0L)
                     errorText = null
+                    initEqualizerIfNeeded(exoPlayer.audioSessionId)
                 } else if (playbackState == Player.STATE_ENDED && !isLooping) {
                     PlaybackPrefs.savePosition(context, video.uri.toString(), 0L, totalDuration)
                     playNext()
@@ -241,7 +284,7 @@ fun PlayerScreen(
             override fun onPlayerError(error: PlaybackException) {
                 isBuffering = false
                 errorText = if (isFa) {
-                    "خطا در پخش ویدیو: ${error.localizedMessage ?: "فرمت یا لینک نامعتبر"}"
+                    "خطا در پخش: ${error.localizedMessage ?: "فرمت یا لینک نامعتبر"}"
                 } else {
                     "Playback error: ${error.localizedMessage ?: "Invalid format or URL"}"
                 }
@@ -256,6 +299,8 @@ fun PlayerScreen(
                 exoPlayer.currentPosition,
                 exoPlayer.duration.coerceAtLeast(totalDuration)
             )
+            runCatching { equalizerInstance?.release() }
+            equalizerInstance = null
             exoPlayer.removeListener(listener)
             exoPlayer.release()
             activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -263,7 +308,6 @@ fun PlayerScreen(
         }
     }
 
-    // Apply subtitle enabled/disabled toggle
     LaunchedEffect(exoPlayer, subtitlesEnabled) {
         exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
             .buildUpon()
@@ -271,7 +315,6 @@ fun PlayerScreen(
             .build()
     }
 
-    // Periodic progress & resume save
     LaunchedEffect(exoPlayer, isPlaying, isSeeking) {
         var tick = 0
         while (true) {
@@ -289,7 +332,6 @@ fun PlayerScreen(
         }
     }
 
-    // Auto-hide gesture HUD
     LaunchedEffect(gestureHudText) {
         if (gestureHudText != null && dragMode == null) {
             delay(900L)
@@ -325,7 +367,7 @@ fun PlayerScreen(
             .pointerInput(isLocked, viewSize, exoPlayer) {
                 if (isLocked) return@pointerInput
                 detectDragGestures(
-                    onDragStart = { offset ->
+                    onDragStart = {
                         dragMode = null
                         dragAccumulatedX = 0f
                         dragStartPosMs = exoPlayer.currentPosition
@@ -392,21 +434,60 @@ fun PlayerScreen(
                 )
             }
     ) {
-        AndroidView(
-            factory = { ctx ->
-                PlayerView(ctx).apply {
-                    useController = false
-                    player = exoPlayer
-                    resizeMode = resizeModes[resizeModeIndex].first
-                    subtitleView?.setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, subtitleSizeSp)
+        if (video.isAudio) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color(0xFF1A2238), Color(0xFF0B0E17))
+                        )
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(
+                        imageVector = Icons.Default.MusicNote,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(110.dp)
+                    )
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Text(
+                        text = video.title,
+                        color = Color.White,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 24.dp)
+                    )
+                    if (!video.artist.isNullOrBlank() && video.artist != "<unknown>") {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = video.artist,
+                            color = Color.White.copy(alpha = 0.7f),
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
                 }
-            },
-            update = { view ->
-                view.resizeMode = resizeModes[resizeModeIndex].first
-                view.subtitleView?.setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, subtitleSizeSp)
-            },
-            modifier = Modifier.fillMaxSize()
-        )
+            }
+        } else {
+            AndroidView(
+                factory = { ctx ->
+                    PlayerView(ctx).apply {
+                        useController = false
+                        player = exoPlayer
+                        resizeMode = resizeModes[resizeModeIndex].first
+                        subtitleView?.setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, subtitleSizeSp)
+                    }
+                },
+                update = { view ->
+                    view.resizeMode = resizeModes[resizeModeIndex].first
+                    view.subtitleView?.setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, subtitleSizeSp)
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+        }
 
         if (isBuffering && errorText == null) {
             CircularProgressIndicator(
@@ -415,7 +496,6 @@ fun PlayerScreen(
             )
         }
 
-        // Gesture HUD badge
         gestureHudText?.let { hud ->
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -509,66 +589,79 @@ fun PlayerScreen(
                             modifier = Modifier.weight(1f)
                         )
 
-                        // Subtitle menu
-                        Box {
-                            IconButton(onClick = { showSubtitleMenu = true }) {
-                                Icon(
-                                    imageVector = if (subtitlesEnabled) Icons.Default.Subtitles else Icons.Default.SubtitlesOff,
-                                    contentDescription = "Subtitles",
-                                    tint = if (externalSubtitleUri != null && subtitlesEnabled) MaterialTheme.colorScheme.primary else Color.White
-                                )
-                            }
-                            DropdownMenu(
-                                expanded = showSubtitleMenu,
-                                onDismissRequest = { showSubtitleMenu = false }
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text(if (isFa) "انتخاب زیرنویس خارجی (SRT/VTT/ASS)" else "Load External Subtitle") },
-                                    onClick = {
-                                        showSubtitleMenu = false
-                                        subtitlePicker.launch(arrayOf("*/*"))
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            if (subtitlesEnabled) (if (isFa) "مخفی کردن زیرنویس" else "Hide Subtitles")
-                                            else (if (isFa) "نمایش زیرنویس" else "Show Subtitles")
-                                        )
-                                    },
-                                    onClick = {
-                                        subtitlesEnabled = !subtitlesEnabled
-                                        showSubtitleMenu = false
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(if (isFa) "فونت بزرگ‌تر (+2)" else "Larger Font (+2)") },
-                                    onClick = {
-                                        subtitleSizeSp = (subtitleSizeSp + 2f).coerceAtMost(34f)
-                                        PlaybackPrefs.saveSubtitleSize(context, subtitleSizeSp)
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(if (isFa) "فونت کوچک‌تر (-2)" else "Smaller Font (-2)") },
-                                    onClick = {
-                                        subtitleSizeSp = (subtitleSizeSp - 2f).coerceAtLeast(12f)
-                                        PlaybackPrefs.saveSubtitleSize(context, subtitleSizeSp)
-                                    }
-                                )
-                            }
+                        // Equalizer button
+                        IconButton(onClick = {
+                            initEqualizerIfNeeded(exoPlayer.audioSessionId)
+                            showEqualizerDialog = true
+                        }) {
+                            Icon(
+                                imageVector = Icons.Default.Equalizer,
+                                contentDescription = "Equalizer",
+                                tint = if (eqEnabled) MaterialTheme.colorScheme.primary else Color.White
+                            )
                         }
 
-                        // Picture-in-Picture (Android 8+)
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                            IconButton(onClick = {
-                                showControls = false
-                                activity?.enterPictureInPictureMode(PictureInPictureParams.Builder().build())
-                            }) {
-                                Icon(
-                                    imageVector = Icons.Default.PictureInPictureAlt,
-                                    contentDescription = "PiP",
-                                    tint = Color.White
-                                )
+                        if (!video.isAudio) {
+                            // Subtitle menu
+                            Box {
+                                IconButton(onClick = { showSubtitleMenu = true }) {
+                                    Icon(
+                                        imageVector = if (subtitlesEnabled) Icons.Default.Subtitles else Icons.Default.SubtitlesOff,
+                                        contentDescription = "Subtitles",
+                                        tint = if (externalSubtitleUri != null && subtitlesEnabled) MaterialTheme.colorScheme.primary else Color.White
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = showSubtitleMenu,
+                                    onDismissRequest = { showSubtitleMenu = false }
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text(if (isFa) "انتخاب زیرنویس خارجی (SRT/VTT/ASS)" else "Load External Subtitle") },
+                                        onClick = {
+                                            showSubtitleMenu = false
+                                            subtitlePicker.launch(arrayOf("*/*"))
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                if (subtitlesEnabled) (if (isFa) "مخفی کردن زیرنویس" else "Hide Subtitles")
+                                                else (if (isFa) "نمایش زیرنویس" else "Show Subtitles")
+                                            )
+                                        },
+                                        onClick = {
+                                            subtitlesEnabled = !subtitlesEnabled
+                                            showSubtitleMenu = false
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(if (isFa) "فونت بزرگ‌تر (+2)" else "Larger Font (+2)") },
+                                        onClick = {
+                                            subtitleSizeSp = (subtitleSizeSp + 2f).coerceAtMost(34f)
+                                            PlaybackPrefs.saveSubtitleSize(context, subtitleSizeSp)
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(if (isFa) "فونت کوچک‌تر (-2)" else "Smaller Font (-2)") },
+                                        onClick = {
+                                            subtitleSizeSp = (subtitleSizeSp - 2f).coerceAtLeast(12f)
+                                            PlaybackPrefs.saveSubtitleSize(context, subtitleSizeSp)
+                                        }
+                                    )
+                                }
+                            }
+
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                IconButton(onClick = {
+                                    showControls = false
+                                    activity?.enterPictureInPictureMode(PictureInPictureParams.Builder().build())
+                                }) {
+                                    Icon(
+                                        imageVector = Icons.Default.PictureInPictureAlt,
+                                        contentDescription = "PiP",
+                                        tint = Color.White
+                                    )
+                                }
                             }
                         }
 
@@ -767,35 +860,103 @@ fun PlayerScreen(
                                 }
                             }
 
-                            IconButton(onClick = {
-                                resizeModeIndex = (resizeModeIndex + 1) % resizeModes.size
-                            }) {
-                                Icon(
-                                    imageVector = Icons.Default.AspectRatio,
-                                    contentDescription = "Aspect Ratio",
-                                    tint = Color.White
-                                )
-                            }
-
-                            IconButton(onClick = {
-                                isLandscape = !isLandscape
-                                activity?.requestedOrientation = if (isLandscape) {
-                                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                                } else {
-                                    ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                            if (!video.isAudio) {
+                                IconButton(onClick = {
+                                    resizeModeIndex = (resizeModeIndex + 1) % resizeModes.size
+                                }) {
+                                    Icon(
+                                        imageVector = Icons.Default.AspectRatio,
+                                        contentDescription = "Aspect Ratio",
+                                        tint = Color.White
+                                    )
                                 }
-                            }) {
-                                Icon(
-                                    imageVector = if (isLandscape) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
-                                    contentDescription = "Fullscreen",
-                                    tint = Color.White
-                                )
+
+                                IconButton(onClick = {
+                                    isLandscape = !isLandscape
+                                    activity?.requestedOrientation = if (isLandscape) {
+                                        ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                                    } else {
+                                        ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                                    }
+                                }) {
+                                    Icon(
+                                        imageVector = if (isLandscape) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+                                        contentDescription = "Fullscreen",
+                                        tint = Color.White
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
         }
+    }
+
+    if (showEqualizerDialog) {
+        AlertDialog(
+            onDismissRequest = { showEqualizerDialog = false },
+            title = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(if (isFa) "اکولایزر صوتی" else "Audio Equalizer")
+                    Switch(
+                        checked = eqEnabled,
+                        onCheckedChange = { enabled ->
+                            eqEnabled = enabled
+                            runCatching { equalizerInstance?.enabled = enabled }
+                        }
+                    )
+                }
+            },
+            text = {
+                if (equalizerInstance == null || eqBandsCount == 0) {
+                    Text(
+                        if (isFa) "اکولایزر سخت‌افزاری روی این دستگاه در دسترس نیست."
+                        else "Hardware equalizer is not available on this device."
+                    )
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for (i in 0 until eqBandsCount) {
+                            val freq = eqBandFreqs.getOrElse(i) { "B${i + 1}" }
+                            val level = eqBandLevels.getOrElse(i) { 0f }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                    Text(
+                                        text = freq,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        modifier = Modifier.width(54.dp)
+                                    )
+                                    Slider(
+                                        value = level,
+                                        enabled = eqEnabled,
+                                        valueRange = eqMinLevel.toFloat()..eqMaxLevel.toFloat(),
+                                        onValueChange = { newVal ->
+                                            eqBandLevels[i] = newVal
+                                            runCatching {
+                                                equalizerInstance?.setBandLevel(i.toShort(), newVal.toInt().toShort())
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showEqualizerDialog = false }) {
+                    Text(if (isFa) "بستن" else "Close")
+                }
+            }
+        )
     }
 }
 
