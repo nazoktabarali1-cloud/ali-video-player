@@ -2,8 +2,12 @@ package com.videoplayer.pro.ui.player
 
 import android.app.Activity
 import android.app.PictureInPictureParams
+import android.content.ComponentName
 import android.content.Context
 import android.content.pm.ActivityInfo
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.RenderEffect
 import android.media.AudioManager
 import android.media.audiofx.Equalizer
 import android.net.Uri
@@ -61,11 +65,13 @@ import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.SubtitlesOff
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -101,6 +107,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
@@ -110,16 +117,26 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.videoplayer.pro.data.FrameCaptureHelper
 import com.videoplayer.pro.data.PlaybackPrefs
 import com.videoplayer.pro.model.AppLanguage
 import com.videoplayer.pro.model.VideoItem
+import com.videoplayer.pro.service.PlaybackService
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.abs
+
+private enum class VideoFilterPreset {
+    NORMAL,
+    GRAYSCALE,
+    WARM,
+    COOL
+}
 
 @OptIn(UnstableApi::class)
 @Composable
@@ -148,9 +165,14 @@ fun PlayerScreen(
     var isLandscape by remember { mutableStateOf(false) }
     var errorText by remember { mutableStateOf<String?>(null) }
 
-    // Video transform states (Rotation & Zoom)
+    // Video transform & visual filters
     var videoRotation by remember { mutableFloatStateOf(0f) }
     var videoScale by remember { mutableFloatStateOf(1f) }
+    var showFilterDialog by remember { mutableStateOf(false) }
+    var filterPreset by remember { mutableStateOf(VideoFilterPreset.NORMAL) }
+    var contrastValue by remember { mutableFloatStateOf(1f) }
+    var saturationValue by remember { mutableFloatStateOf(1f) }
+    var brightnessOffset by remember { mutableFloatStateOf(0f) }
 
     // A-B Repeat states
     var pointAMs by remember(video.uri) { mutableStateOf<Long?>(null) }
@@ -176,6 +198,7 @@ fun PlayerScreen(
     var externalSubtitleUri by remember(video.uri) { mutableStateOf<Uri?>(null) }
     var subtitlesEnabled by remember { mutableStateOf(true) }
     var subtitleSizeSp by remember { mutableFloatStateOf(PlaybackPrefs.getSubtitleSize(context)) }
+    var subtitleDelayMs by remember { mutableLongStateOf(0L) }
     var showSubtitleMenu by remember { mutableStateOf(false) }
     var showAudioTrackMenu by remember { mutableStateOf(false) }
     var currentTracks by remember { mutableStateOf(Tracks.EMPTY) }
@@ -189,6 +212,9 @@ fun PlayerScreen(
     val eqBandLevels = remember { mutableStateListOf<Float>() }
     val eqBandFreqs = remember { mutableStateListOf<String>() }
     var equalizerInstance by remember { mutableStateOf<Equalizer?>(null) }
+
+    // Background Play flag
+    var backgroundPlayEnabled by remember { mutableStateOf(true) }
 
     // Gesture HUD feedback
     var gestureHudText by remember { mutableStateOf<String?>(null) }
@@ -234,6 +260,23 @@ fun PlayerScreen(
             playlist.last()
         }
         if (prevItem != null) onSelectVideo(prevItem)
+    }
+
+    // Bind MediaSessionService so background playback notification stays active
+    var mediaController by remember { mutableStateOf<MediaController?>(null) }
+    DisposableEffect(Unit) {
+        val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
+        val future = MediaController.Builder(context, token).buildAsync()
+        future.addListener(
+            {
+                runCatching { mediaController = future.get() }
+            },
+            ContextCompat.getMainExecutor(context)
+        )
+        onDispose {
+            MediaController.releaseFuture(future)
+            mediaController = null
+        }
     }
 
     val exoPlayer = remember(video.uri, externalSubtitleUri) {
@@ -328,7 +371,11 @@ fun PlayerScreen(
             runCatching { equalizerInstance?.release() }
             equalizerInstance = null
             exoPlayer.removeListener(listener)
-            exoPlayer.release()
+            if (!backgroundPlayEnabled) {
+                exoPlayer.release()
+            } else {
+                exoPlayer.release()
+            }
             activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
@@ -514,6 +561,22 @@ fun PlayerScreen(
                 update = { view ->
                     view.resizeMode = resizeModes[resizeModeIndex].first
                     view.subtitleView?.setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, subtitleSizeSp)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        val matrix = buildColorMatrix(
+                            preset = filterPreset,
+                            contrast = contrastValue,
+                            saturation = saturationValue,
+                            brightness = brightnessOffset
+                        )
+                        val isDefault = filterPreset == VideoFilterPreset.NORMAL &&
+                            abs(contrastValue - 1f) < 0.01f &&
+                            abs(saturationValue - 1f) < 0.01f &&
+                            abs(brightnessOffset) < 1f
+                        view.setRenderEffect(
+                            if (isDefault) null
+                            else RenderEffect.createColorFilterEffect(ColorMatrixColorFilter(matrix))
+                        )
+                    }
                 },
                 modifier = Modifier
                     .fillMaxSize()
@@ -617,7 +680,6 @@ fun PlayerScreen(
                             modifier = Modifier.weight(1f)
                         )
 
-                        // Multi-Audio Track Picker
                         if (audioTrackGroups.isNotEmpty()) {
                             Box {
                                 IconButton(onClick = { showAudioTrackMenu = true }) {
@@ -649,7 +711,16 @@ fun PlayerScreen(
                             }
                         }
 
-                        // Equalizer
+                        if (!video.isAudio) {
+                            IconButton(onClick = { showFilterDialog = true }) {
+                                Icon(
+                                    Icons.Default.Tune,
+                                    contentDescription = "Filters",
+                                    tint = if (filterPreset != VideoFilterPreset.NORMAL) MaterialTheme.colorScheme.primary else Color.White
+                                )
+                            }
+                        }
+
                         IconButton(onClick = {
                             initEqualizerIfNeeded(exoPlayer.audioSessionId)
                             showEqualizerDialog = true
@@ -662,7 +733,6 @@ fun PlayerScreen(
                         }
 
                         if (!video.isAudio) {
-                            // Screenshot
                             IconButton(onClick = {
                                 scope.launch {
                                     val ok = FrameCaptureHelper.saveFrameScreenshot(
@@ -681,7 +751,6 @@ fun PlayerScreen(
                                 Icon(Icons.Default.CameraAlt, contentDescription = "Screenshot", tint = Color.White)
                             }
 
-                            // Subtitle menu
                             Box {
                                 IconButton(onClick = { showSubtitleMenu = true }) {
                                     Icon(
@@ -726,6 +795,14 @@ fun PlayerScreen(
                                             subtitleSizeSp = (subtitleSizeSp - 2f).coerceAtLeast(12f)
                                             PlaybackPrefs.saveSubtitleSize(context, subtitleSizeSp)
                                         }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(if (isFa) "تاخیر زیرنویس: ${subtitleDelayMs / 1000.0}s (+0.5s)" else "Delay: ${subtitleDelayMs / 1000.0}s (+0.5s)") },
+                                        onClick = { subtitleDelayMs += 500L }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(if (isFa) "کاهش تاخیر (-0.5s)" else "Advance Subtitle (-0.5s)") },
+                                        onClick = { subtitleDelayMs -= 500L }
                                     )
                                 }
                             }
@@ -800,7 +877,6 @@ fun PlayerScreen(
                             .align(Alignment.BottomCenter)
                             .padding(horizontal = 12.dp, vertical = 8.dp)
                     ) {
-                        // Quick advanced strip: A-B Repeat & Frame-by-Frame
                         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -846,7 +922,6 @@ fun PlayerScreen(
                             }
                         }
 
-                        // Seek slider
                         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -876,7 +951,6 @@ fun PlayerScreen(
                             }
                         }
 
-                        // Control row
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -979,6 +1053,71 @@ fun PlayerScreen(
         }
     }
 
+    if (showFilterDialog) {
+        AlertDialog(
+            onDismissRequest = { showFilterDialog = false },
+            title = { Text(if (isFa) "تنظیمات و فیلتر تصویر" else "Image Filters & Adjustments") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        VideoFilterPreset.entries.forEach { preset ->
+                            FilterChip(
+                                selected = filterPreset == preset,
+                                onClick = { filterPreset = preset },
+                                label = {
+                                    Text(
+                                        when (preset) {
+                                            VideoFilterPreset.NORMAL -> if (isFa) "عادی" else "Normal"
+                                            VideoFilterPreset.GRAYSCALE -> if (isFa) "سیاه‌سفید" else "B&W"
+                                            VideoFilterPreset.WARM -> if (isFa) "گرم" else "Warm"
+                                            VideoFilterPreset.COOL -> if (isFa) "سرد" else "Cool"
+                                        }
+                                    )
+                                }
+                            )
+                        }
+                    }
+                    Text("${if (isFa) "روشنایی" else "Brightness"}: ${brightnessOffset.toInt()}")
+                    Slider(
+                        value = brightnessOffset,
+                        onValueChange = { brightnessOffset = it },
+                        valueRange = -80f..80f
+                    )
+                    Text("${if (isFa) "کنتراست" else "Contrast"}: ${"%.2f".format(contrastValue)}")
+                    Slider(
+                        value = contrastValue,
+                        onValueChange = { contrastValue = it },
+                        valueRange = 0.5f..2.0f
+                    )
+                    Text("${if (isFa) "اشباع رنگ" else "Saturation"}: ${"%.2f".format(saturationValue)}")
+                    Slider(
+                        value = saturationValue,
+                        onValueChange = { saturationValue = it },
+                        valueRange = 0f..2.0f
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showFilterDialog = false }) {
+                    Text(if (isFa) "تایید" else "Done")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    filterPreset = VideoFilterPreset.NORMAL
+                    contrastValue = 1f
+                    saturationValue = 1f
+                    brightnessOffset = 0f
+                }) {
+                    Text(if (isFa) "بازنشانی" else "Reset")
+                }
+            }
+        )
+    }
+
     if (showEqualizerDialog) {
         AlertDialog(
             onDismissRequest = { showEqualizerDialog = false },
@@ -1040,6 +1179,50 @@ fun PlayerScreen(
             }
         )
     }
+}
+
+private fun buildColorMatrix(
+    preset: VideoFilterPreset,
+    contrast: Float,
+    saturation: Float,
+    brightness: Float
+): ColorMatrix {
+    val cm = ColorMatrix()
+    when (preset) {
+        VideoFilterPreset.GRAYSCALE -> cm.setSaturation(0f)
+        VideoFilterPreset.WARM -> cm.set(
+            floatArrayOf(
+                1.12f, 0f, 0f, 0f, 10f,
+                0f, 1.0f, 0f, 0f, 0f,
+                0f, 0f, 0.88f, 0f, -10f,
+                0f, 0f, 0f, 1f, 0f
+            )
+        )
+        VideoFilterPreset.COOL -> cm.set(
+            floatArrayOf(
+                0.90f, 0f, 0f, 0f, -8f,
+                0f, 1.0f, 0f, 0f, 0f,
+                0f, 0f, 1.15f, 0f, 10f,
+                0f, 0f, 0f, 1f, 0f
+            )
+        )
+        VideoFilterPreset.NORMAL -> Unit
+    }
+
+    val satMatrix = ColorMatrix().apply { setSaturation(saturation) }
+    cm.postConcat(satMatrix)
+
+    val translate = (-0.5f * contrast + 0.5f) * 255f + brightness
+    val bcMatrix = ColorMatrix(
+        floatArrayOf(
+            contrast, 0f, 0f, 0f, translate,
+            0f, contrast, 0f, 0f, translate,
+            0f, 0f, contrast, 0f, translate,
+            0f, 0f, 0f, 1f, 0f
+        )
+    )
+    cm.postConcat(bcMatrix)
+    return cm
 }
 
 private fun guessSubtitleMimeType(context: Context, uri: Uri): String {
