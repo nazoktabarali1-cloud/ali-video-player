@@ -66,21 +66,21 @@ jobs:
       - name: Rename Release APK
         run: |
           mkdir -p release-assets
-          cp app/build/outputs/apk/release/app-release.apk release-assets/VideoPlayer-v1.8.0-release.apk
+          cp app/build/outputs/apk/release/app-release.apk release-assets/VideoPlayer-v1.9.0-release.apk
 
       - name: Upload Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: VideoPlayer-Signed-Release-APK
-          path: release-assets/VideoPlayer-v1.8.0-release.apk
+          path: release-assets/VideoPlayer-v1.9.0-release.apk
 
       - name: Create GitHub Release
         if: startsWith(github.ref, 'refs/heads/')
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.8.0-${{ github.run_number }}
-          name: "پخش ویدیو v1.8.0 (Signed Release #${{ github.run_number }})"
-          files: release-assets/VideoPlayer-v1.8.0-release.apk
+          tag_name: v1.9.0-${{ github.run_number }}
+          name: "پخش ویدیو v1.9.0 (Signed Release #${{ github.run_number }})"
+          files: release-assets/VideoPlayer-v1.9.0-release.apk
           generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
