@@ -1,7 +1,10 @@
 package com.videoplayer.pro.ui.home
 
+import android.graphics.Bitmap
 import android.net.Uri
 import android.widget.Toast
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -72,6 +75,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -82,6 +88,7 @@ import com.videoplayer.pro.data.MediaDetails
 import com.videoplayer.pro.data.MediaEditorHelper
 import com.videoplayer.pro.data.PlaybackPrefs
 import com.videoplayer.pro.data.PlaylistStorage
+import com.videoplayer.pro.data.ThumbnailLoader
 import com.videoplayer.pro.data.VideoRepository
 import com.videoplayer.pro.model.AppLanguage
 import com.videoplayer.pro.model.CustomPlaylist
@@ -513,7 +520,6 @@ fun HomeScreen(
         }
     }
 
-    // Video Trim & Audio Extraction Dialog
     editorItem?.let { item ->
         val totalMs = item.durationMs.coerceAtLeast(1000L)
         val startMs = (trimRange.start * totalMs).toLong()
@@ -974,6 +980,18 @@ private fun MediaRowCard(
     onInfoClick: () -> Unit,
     onHideClick: () -> Unit
 ) {
+    val context = LocalContext.current
+    var thumbnail by remember(item.uri) { mutableStateOf<Bitmap?>(null) }
+
+    LaunchedEffect(item.uri, item.isAudio) {
+        thumbnail = ThumbnailLoader.loadThumbnail(
+            context = context,
+            uri = item.uri,
+            isAudio = item.isAudio,
+            sizePx = 240
+        )
+    }
+
     Card(
         shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -987,13 +1005,31 @@ private fun MediaRowCard(
                 .padding(horizontal = 8.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(
-                imageVector = if (item.isAudio) Icons.Default.MusicNote else Icons.Default.PlayCircle,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(36.dp)
-            )
-            Spacer(modifier = Modifier.width(8.dp))
+            Box(
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                contentAlignment = Alignment.Center
+            ) {
+                val bmp = thumbnail
+                if (bmp != null && !bmp.isRecycled) {
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = item.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Icon(
+                        imageVector = if (item.isAudio) Icons.Default.MusicNote else Icons.Default.PlayCircle,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(32.dp)
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = item.title,
