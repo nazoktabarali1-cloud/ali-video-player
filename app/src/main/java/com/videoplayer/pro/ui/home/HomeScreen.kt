@@ -18,15 +18,23 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -40,22 +48,31 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.videoplayer.pro.data.MediaDetails
+import com.videoplayer.pro.data.PlaybackPrefs
+import com.videoplayer.pro.data.VideoRepository
 import com.videoplayer.pro.model.AppLanguage
+import com.videoplayer.pro.model.HomeTab
 import com.videoplayer.pro.model.SortMode
 import com.videoplayer.pro.model.VideoItem
 import java.util.Locale
@@ -64,36 +81,92 @@ import java.util.Locale
 @Composable
 fun HomeScreen(
     videos: List<VideoItem>,
+    audios: List<VideoItem>,
+    hiddenUris: Set<String>,
     hasPermission: Boolean,
     darkTheme: Boolean,
+    privacyMode: Boolean,
     language: AppLanguage,
     onToggleTheme: () -> Unit,
+    onTogglePrivacyMode: () -> Unit,
     onToggleLanguage: () -> Unit,
+    onToggleHideVideo: (VideoItem) -> Unit,
     onRequestPermission: () -> Unit,
     onRefresh: () -> Unit,
     onPickFile: () -> Unit,
-    onPlayVideo: (VideoItem) -> Unit
+    onPlayVideo: (VideoItem, List<VideoItem>) -> Unit
 ) {
+    val context = LocalContext.current
     val isFa = language == AppLanguage.FA
+
+    var activeTab by remember { mutableStateOf(HomeTab.VIDEOS) }
+    var selectedFolder by remember { mutableStateOf<String?>(null) }
     var searchQuery by remember { mutableStateOf("") }
     var sortMode by remember { mutableStateOf(SortMode.DATE_DESC) }
     var showSortMenu by remember { mutableStateOf(false) }
     var showStreamDialog by remember { mutableStateOf(false) }
     var streamUrl by remember { mutableStateOf("") }
 
-    val filteredVideos = remember(videos, searchQuery, sortMode) {
-        val base = if (searchQuery.isBlank()) {
-            videos
+    // Metadata dialog
+    var infoItem by remember { mutableStateOf<VideoItem?>(null) }
+    var infoDetails by remember { mutableStateOf<MediaDetails?>(null) }
+
+    // Private vault state
+    var isVaultUnlocked by remember { mutableStateOf(false) }
+    var showPinDialog by remember { mutableStateOf(false) }
+    var pinInput by remember { mutableStateOf("") }
+    var pinError by remember { mutableStateOf<String?>(null) }
+
+    val publicVideos = remember(videos, hiddenUris) {
+        videos.filterNot { hiddenUris.contains(it.uri.toString()) }
+    }
+    val privateVideos = remember(videos, hiddenUris) {
+        videos.filter { hiddenUris.contains(it.uri.toString()) }
+    }
+    val folderGroups = remember(publicVideos) {
+        publicVideos.groupBy { it.folderName }.toList().sortedBy { it.first.lowercase(Locale.ROOT) }
+    }
+
+    val currentList: List<VideoItem> = remember(
+        activeTab,
+        selectedFolder,
+        publicVideos,
+        privateVideos,
+        audios,
+        searchQuery,
+        sortMode
+    ) {
+        val source = when (activeTab) {
+            HomeTab.VIDEOS -> publicVideos
+            HomeTab.FOLDERS -> if (selectedFolder != null) {
+                publicVideos.filter { it.folderName == selectedFolder }
+            } else {
+                emptyList()
+            }
+            HomeTab.AUDIO -> audios
+            HomeTab.PRIVATE -> privateVideos
+        }
+        val filtered = if (searchQuery.isBlank()) {
+            source
         } else {
-            videos.filter {
+            source.filter {
                 it.title.contains(searchQuery, ignoreCase = true) ||
                     it.folderName.contains(searchQuery, ignoreCase = true)
             }
         }
         when (sortMode) {
-            SortMode.DATE_DESC -> base.sortedByDescending { it.dateAddedSec }
-            SortMode.NAME_ASC -> base.sortedBy { it.title.lowercase(Locale.ROOT) }
-            SortMode.SIZE_DESC -> base.sortedByDescending { it.sizeBytes }
+            SortMode.DATE_DESC -> filtered.sortedByDescending { it.dateAddedSec }
+            SortMode.NAME_ASC -> filtered.sortedBy { it.title.lowercase(Locale.ROOT) }
+            SortMode.SIZE_DESC -> filtered.sortedByDescending { it.sizeBytes }
+        }
+    }
+
+    LaunchedEffect(infoItem) {
+        val item = infoItem
+        infoDetails = if (item != null) {
+            VideoRepository.extractMetadata(context, item.uri)
+        } else {
+            null
         }
     }
 
@@ -101,9 +174,27 @@ fun HomeScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    Text(if (isFa) "پخش ویدیو" else "Video Player")
+                    if (activeTab == HomeTab.FOLDERS && selectedFolder != null) {
+                        Text(selectedFolder!!, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    } else {
+                        Text(if (isFa) "پخش ویدیو" else "Video Player")
+                    }
+                },
+                navigationIcon = {
+                    if (activeTab == HomeTab.FOLDERS && selectedFolder != null) {
+                        IconButton(onClick = { selectedFolder = null }) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        }
+                    }
                 },
                 actions = {
+                    IconButton(onClick = onTogglePrivacyMode) {
+                        Icon(
+                            imageVector = if (privacyMode) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                            contentDescription = "Privacy Mode",
+                            tint = if (privacyMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                        )
+                    }
                     Box {
                         IconButton(onClick = { showSortMenu = true }) {
                             Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = "Sort")
@@ -160,77 +251,133 @@ fun HomeScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .padding(horizontal = 16.dp)
         ) {
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                placeholder = {
-                    Text(if (isFa) "جستجو در ویدیوها یا پوشه‌ها..." else "Search videos or folders...")
-                },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                singleLine = true,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 8.dp)
-            )
-
-            if (!hasPermission) {
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            text = if (isFa) {
-                                "برای نمایش ویدیوهای گوشی، مجوز دسترسی را فعال کنید."
+            TabRow(selectedTabIndex = activeTab.ordinal) {
+                val tabs = listOf(
+                    HomeTab.VIDEOS to (if (isFa) "ویدیوها" else "Videos"),
+                    HomeTab.FOLDERS to (if (isFa) "پوشه‌ها" else "Folders"),
+                    HomeTab.AUDIO to (if (isFa) "موسیقی" else "Audio"),
+                    HomeTab.PRIVATE to (if (isFa) "خصوصی" else "Private")
+                )
+                tabs.forEach { (tab, title) ->
+                    Tab(
+                        selected = activeTab == tab,
+                        onClick = {
+                            if (tab == HomeTab.PRIVATE && !isVaultUnlocked) {
+                                pinInput = ""
+                                pinError = null
+                                showPinDialog = true
                             } else {
-                                "Grant media permission to list videos from your device."
+                                activeTab = tab
+                                if (tab != HomeTab.FOLDERS) selectedFolder = null
                             }
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Button(onClick = onRequestPermission) {
-                            Text(if (isFa) "دادن مجوز" else "Grant Permission")
-                        }
-                        Spacer(modifier = Modifier.height(8.dp))
-                        TextButton(onClick = onPickFile) {
-                            Text(if (isFa) "یا یک فایل انتخاب کنید" else "Or pick a file manually")
-                        }
-                    }
+                        },
+                        text = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    )
                 }
-            } else if (filteredVideos.isEmpty()) {
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            text = if (isFa) "ویدیویی پیدا نشد." else "No videos found."
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = onRefresh) {
-                                Icon(Icons.Default.Refresh, contentDescription = null)
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(if (isFa) "بروزرسانی" else "Refresh")
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 16.dp)
+            ) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = {
+                        Text(if (isFa) "جستجو در فایل‌ها یا پوشه‌ها..." else "Search files or folders...")
+                    },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 8.dp)
+                )
+
+                if (!hasPermission) {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = if (isFa) {
+                                    "برای نمایش ویدیوها و موسیقی‌های گوشی، مجوز دسترسی را فعال کنید."
+                                } else {
+                                    "Grant media permission to list videos and audio files."
+                                }
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Button(onClick = onRequestPermission) {
+                                Text(if (isFa) "دادن مجوز" else "Grant Permission")
                             }
+                            Spacer(modifier = Modifier.height(8.dp))
                             TextButton(onClick = onPickFile) {
-                                Text(if (isFa) "انتخاب فایل" else "Pick File")
+                                Text(if (isFa) "یا یک فایل انتخاب کنید" else "Or pick a file manually")
                             }
                         }
                     }
-                }
-            } else {
-                LazyColumn(
-                    contentPadding = PaddingValues(top = 6.dp, bottom = 88.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    items(filteredVideos, key = { it.id }) { item ->
-                        VideoRowCard(
-                            video = item,
-                            onClick = { onPlayVideo(item) }
-                        )
+                } else if (activeTab == HomeTab.FOLDERS && selectedFolder == null) {
+                    if (folderGroups.isEmpty()) {
+                        EmptyState(isFa = isFa, onRefresh = onRefresh, onPickFile = onPickFile)
+                    } else {
+                        LazyColumn(
+                            contentPadding = PaddingValues(top = 6.dp, bottom = 88.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            items(folderGroups, key = { it.first }) { (folderName, list) ->
+                                Card(
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { selectedFolder = folderName }
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(14.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Folder,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(40.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Column {
+                                            Text(folderName, style = MaterialTheme.typography.titleSmall)
+                                            Text(
+                                                text = if (isFa) "${list.size} ویدیو" else "${list.size} videos",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else if (currentList.isEmpty()) {
+                    EmptyState(isFa = isFa, onRefresh = onRefresh, onPickFile = onPickFile)
+                } else {
+                    LazyColumn(
+                        contentPadding = PaddingValues(top = 6.dp, bottom = 88.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        items(currentList, key = { it.id }) { item ->
+                            MediaRowCard(
+                                item = item,
+                                isHidden = hiddenUris.contains(item.uri.toString()),
+                                showHideAction = !item.isAudio,
+                                onClick = { onPlayVideo(item, currentList) },
+                                onInfoClick = { infoItem = item },
+                                onHideClick = { onToggleHideVideo(item) }
+                            )
+                        }
                     }
                 }
             }
@@ -257,18 +404,17 @@ fun HomeScreen(
                     onClick = {
                         val trimmed = streamUrl.trim()
                         if (trimmed.isNotEmpty()) {
-                            onPlayVideo(
-                                VideoItem(
-                                    id = System.currentTimeMillis(),
-                                    title = trimmed.substringAfterLast('/').ifBlank { "Online Stream" },
-                                    uri = Uri.parse(trimmed),
-                                    durationMs = 0L,
-                                    sizeBytes = 0L,
-                                    dateAddedSec = System.currentTimeMillis() / 1000L,
-                                    folderName = "Stream",
-                                    isStream = true
-                                )
+                            val streamItem = VideoItem(
+                                id = System.currentTimeMillis(),
+                                title = trimmed.substringAfterLast('/').ifBlank { "Online Stream" },
+                                uri = Uri.parse(trimmed),
+                                durationMs = 0L,
+                                sizeBytes = 0L,
+                                dateAddedSec = System.currentTimeMillis() / 1000L,
+                                folderName = "Stream",
+                                isStream = true
                             )
+                            onPlayVideo(streamItem, listOf(streamItem))
                             showStreamDialog = false
                             streamUrl = ""
                         }
@@ -284,12 +430,141 @@ fun HomeScreen(
             }
         )
     }
+
+    if (showPinDialog) {
+        val hasPin = PlaybackPrefs.hasVaultPin(context)
+        AlertDialog(
+            onDismissRequest = { showPinDialog = false },
+            title = {
+                Text(
+                    if (hasPin) (if (isFa) "ورود به بخش خصوصی" else "Unlock Private Vault")
+                    else (if (isFa) "تنظیم رمز ۴ رقمی" else "Set 4-Digit PIN")
+                )
+            },
+            text = {
+                Column {
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        OutlinedTextField(
+                            value = pinInput,
+                            onValueChange = { if (it.length <= 6) pinInput = it.filter(Char::isDigit) },
+                            visualTransformation = PasswordVisualTransformation(),
+                            singleLine = true,
+                            placeholder = { Text("PIN") },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    pinError?.let { err ->
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(err, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    if (hasPin) {
+                        if (PlaybackPrefs.verifyVaultPin(context, pinInput)) {
+                            isVaultUnlocked = true
+                            activeTab = HomeTab.PRIVATE
+                            showPinDialog = false
+                        } else {
+                            pinError = if (isFa) "رمز اشتباه است." else "Incorrect PIN."
+                        }
+                    } else {
+                        if (pinInput.length < 4) {
+                            pinError = if (isFa) "حداقل ۴ رقم وارد کنید." else "Enter at least 4 digits."
+                        } else {
+                            PlaybackPrefs.setVaultPin(context, pinInput)
+                            isVaultUnlocked = true
+                            activeTab = HomeTab.PRIVATE
+                            showPinDialog = false
+                        }
+                    }
+                }) {
+                    Text(if (isFa) "تایید" else "Confirm")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPinDialog = false }) {
+                    Text(if (isFa) "انصراف" else "Cancel")
+                }
+            }
+        )
+    }
+
+    infoItem?.let { item ->
+        AlertDialog(
+            onDismissRequest = { infoItem = null },
+            title = { Text(if (isFa) "اطلاعات فایل" else "File Metadata") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("${if (isFa) "نام" else "Name"}: ${item.title}")
+                    Text("${if (isFa) "پوشه" else "Folder"}: ${item.folderName}")
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        Text("${if (isFa) "مدت" else "Duration"}: ${formatDuration(item.durationMs)}")
+                        Text("${if (isFa) "حجم" else "Size"}: ${formatSize(item.sizeBytes)}")
+                        infoDetails?.let { d ->
+                            if (d.width != null && d.height != null) {
+                                Text("${if (isFa) "رزولوشن" else "Resolution"}: ${d.width}x${d.height}")
+                            }
+                            if (d.bitrateKbps != null) {
+                                Text("${if (isFa) "بیت‌ریت" else "Bitrate"}: ${d.bitrateKbps} kbps")
+                            }
+                            if (!d.mimeType.isNullOrBlank()) {
+                                Text("${if (isFa) "نوع" else "MIME"}: ${d.mimeType}")
+                            }
+                        }
+                        Text(
+                            text = item.uri.toString(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { infoItem = null }) {
+                    Text(if (isFa) "بستن" else "Close")
+                }
+            }
+        )
+    }
 }
 
 @Composable
-private fun VideoRowCard(
-    video: VideoItem,
-    onClick: () -> Unit
+private fun EmptyState(
+    isFa: Boolean,
+    onRefresh: () -> Unit,
+    onPickFile: () -> Unit
+) {
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(text = if (isFa) "فایلی پیدا نشد." else "No files found.")
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = onRefresh) {
+                    Icon(Icons.Default.Refresh, contentDescription = null)
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(if (isFa) "بروزرسانی" else "Refresh")
+                }
+                TextButton(onClick = onPickFile) {
+                    Text(if (isFa) "انتخاب فایل" else "Pick File")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MediaRowCard(
+    item: VideoItem,
+    isHidden: Boolean,
+    showHideAction: Boolean,
+    onClick: () -> Unit,
+    onInfoClick: () -> Unit,
+    onHideClick: () -> Unit
 ) {
     Card(
         shape = RoundedCornerShape(14.dp),
@@ -301,19 +576,19 @@ private fun VideoRowCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
-                imageVector = Icons.Default.PlayCircle,
+                imageVector = if (item.isAudio) Icons.Default.MusicNote else Icons.Default.PlayCircle,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(44.dp)
+                modifier = Modifier.size(40.dp)
             )
-            Spacer(modifier = Modifier.width(12.dp))
+            Spacer(modifier = Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = video.title,
+                    text = item.title,
                     style = MaterialTheme.typography.titleSmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -321,13 +596,29 @@ private fun VideoRowCard(
                 Spacer(modifier = Modifier.height(4.dp))
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                     Text(
-                        text = "${video.folderName} • ${formatDuration(video.durationMs)} • ${formatSize(video.sizeBytes)}",
+                        text = "${item.folderName} • ${formatDuration(item.durationMs)} • ${formatSize(item.sizeBytes)}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+            }
+            if (showHideAction) {
+                IconButton(onClick = onHideClick) {
+                    Icon(
+                        imageVector = if (isHidden) Icons.Default.LockOpen else Icons.Default.Lock,
+                        contentDescription = "Hide/Unhide",
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+            IconButton(onClick = onInfoClick) {
+                Icon(
+                    imageVector = Icons.Default.Info,
+                    contentDescription = "Info",
+                    modifier = Modifier.size(20.dp)
+                )
             }
         }
     }
