@@ -6,6 +6,7 @@ import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -28,13 +30,10 @@ import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ContentCut
-import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Language
-import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
@@ -42,8 +41,7 @@ import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -52,6 +50,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -61,6 +60,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RangeSlider
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ScrollableTabRow
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -69,6 +70,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -90,6 +92,7 @@ import com.videoplayer.pro.data.PlaybackPrefs
 import com.videoplayer.pro.data.PlaylistStorage
 import com.videoplayer.pro.data.ThumbnailLoader
 import com.videoplayer.pro.data.VideoRepository
+import com.videoplayer.pro.model.AppAccentTheme
 import com.videoplayer.pro.model.AppLanguage
 import com.videoplayer.pro.model.CustomPlaylist
 import com.videoplayer.pro.model.HomeTab
@@ -106,11 +109,15 @@ fun HomeScreen(
     hiddenUris: Set<String>,
     hasPermission: Boolean,
     darkTheme: Boolean,
+    accentTheme: AppAccentTheme,
     privacyMode: Boolean,
     language: AppLanguage,
-    onToggleTheme: () -> Unit,
+    sortMode: SortMode,
+    onSortModeChange: (SortMode) -> Unit,
+    onDarkThemeChange: (Boolean) -> Unit,
+    onAccentThemeChange: (AppAccentTheme) -> Unit,
     onTogglePrivacyMode: () -> Unit,
-    onToggleLanguage: () -> Unit,
+    onLanguageChange: (AppLanguage) -> Unit,
     onToggleHideVideo: (VideoItem) -> Unit,
     onRequestPermission: () -> Unit,
     onRefresh: () -> Unit,
@@ -125,27 +132,24 @@ fun HomeScreen(
     var selectedFolder by remember { mutableStateOf<String?>(null) }
     var selectedPlaylistId by remember { mutableStateOf<String?>(null) }
     var searchQuery by remember { mutableStateOf("") }
-    var sortMode by remember { mutableStateOf(SortMode.DATE_DESC) }
     var showSortMenu by remember { mutableStateOf(false) }
+    var showSettingsDialog by remember { mutableStateOf(false) }
     var showStreamDialog by remember { mutableStateOf(false) }
     var streamUrl by remember { mutableStateOf("") }
+    var subtitleSizeSp by remember { mutableFloatStateOf(PlaybackPrefs.getSubtitleSize(context)) }
 
-    // Custom playlists states
     var playlists by remember { mutableStateOf(PlaylistStorage.loadPlaylists(context)) }
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
     var newPlaylistName by remember { mutableStateOf("") }
     var itemToAddToPlaylist by remember { mutableStateOf<VideoItem?>(null) }
 
-    // Editor dialog (Trim & Extract Audio)
     var editorItem by remember { mutableStateOf<VideoItem?>(null) }
     var trimRange by remember { mutableStateOf(0f..1f) }
     var isProcessingEdit by remember { mutableStateOf(false) }
 
-    // Metadata dialog
     var infoItem by remember { mutableStateOf<VideoItem?>(null) }
     var infoDetails by remember { mutableStateOf<MediaDetails?>(null) }
 
-    // Private vault state
     var isVaultUnlocked by remember { mutableStateOf(false) }
     var showPinDialog by remember { mutableStateOf(false) }
     var pinInput by remember { mutableStateOf("") }
@@ -220,7 +224,7 @@ fun HomeScreen(
                     val title = when {
                         activeTab == HomeTab.FOLDERS && selectedFolder != null -> selectedFolder!!
                         activeTab == HomeTab.PLAYLISTS && activePlaylist != null -> activePlaylist.name
-                        else -> if (isFa) "پخش ویدیو" else "Video Player"
+                        else -> "Ali Video Player"
                     }
                     Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 },
@@ -237,13 +241,6 @@ fun HomeScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = onTogglePrivacyMode) {
-                        Icon(
-                            imageVector = if (privacyMode) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                            contentDescription = "Privacy Mode",
-                            tint = if (privacyMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                        )
-                    }
                     Box {
                         IconButton(onClick = { showSortMenu = true }) {
                             Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = "Sort")
@@ -255,21 +252,21 @@ fun HomeScreen(
                             DropdownMenuItem(
                                 text = { Text(if (isFa) "جدیدترین" else "Newest") },
                                 onClick = {
-                                    sortMode = SortMode.DATE_DESC
+                                    onSortModeChange(SortMode.DATE_DESC)
                                     showSortMenu = false
                                 }
                             )
                             DropdownMenuItem(
                                 text = { Text(if (isFa) "بر اساس نام" else "Name") },
                                 onClick = {
-                                    sortMode = SortMode.NAME_ASC
+                                    onSortModeChange(SortMode.NAME_ASC)
                                     showSortMenu = false
                                 }
                             )
                             DropdownMenuItem(
                                 text = { Text(if (isFa) "بیشترین حجم" else "Size") },
                                 onClick = {
-                                    sortMode = SortMode.SIZE_DESC
+                                    onSortModeChange(SortMode.SIZE_DESC)
                                     showSortMenu = false
                                 }
                             )
@@ -278,14 +275,8 @@ fun HomeScreen(
                     IconButton(onClick = onPickFile) {
                         Icon(Icons.Default.FolderOpen, contentDescription = "Pick File")
                     }
-                    IconButton(onClick = onToggleLanguage) {
-                        Icon(Icons.Default.Language, contentDescription = "Language")
-                    }
-                    IconButton(onClick = onToggleTheme) {
-                        Icon(
-                            imageVector = if (darkTheme) Icons.Default.LightMode else Icons.Default.DarkMode,
-                            contentDescription = "Theme"
-                        )
+                    IconButton(onClick = { showSettingsDialog = true }) {
+                        Icon(Icons.Default.Settings, contentDescription = "Settings")
                     }
                 }
             )
@@ -518,6 +509,112 @@ fun HomeScreen(
                 }
             }
         }
+    }
+
+    if (showSettingsDialog) {
+        AlertDialog(
+            onDismissRequest = { showSettingsDialog = false },
+            title = { Text(if (isFa) "تنظیمات" else "Settings") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    // Language
+                    Text(if (isFa) "زبان برنامه" else "Language", style = MaterialTheme.typography.labelLarge)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = language == AppLanguage.FA,
+                            onClick = { onLanguageChange(AppLanguage.FA) },
+                            label = { Text("فارسی (RTL)") }
+                        )
+                        FilterChip(
+                            selected = language == AppLanguage.EN,
+                            onClick = { onLanguageChange(AppLanguage.EN) },
+                            label = { Text("English (LTR)") }
+                        )
+                    }
+
+                    // Dark Mode
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(if (isFa) "تم تاریک" else "Dark Theme")
+                        Switch(
+                            checked = darkTheme,
+                            onCheckedChange = { onDarkThemeChange(it) }
+                        )
+                    }
+
+                    // Accent Theme
+                    Text(if (isFa) "رنگ اصلی" else "Accent Color", style = MaterialTheme.typography.labelLarge)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        AppAccentTheme.entries.forEach { t ->
+                            FilterChip(
+                                selected = accentTheme == t,
+                                onClick = { onAccentThemeChange(t) },
+                                label = {
+                                    Text(
+                                        when (t) {
+                                            AppAccentTheme.BLUE -> if (isFa) "آبی" else "Blue"
+                                            AppAccentTheme.EMERALD -> if (isFa) "زمردی" else "Emerald"
+                                            AppAccentTheme.VIOLET -> if (isFa) "بنفش" else "Violet"
+                                            AppAccentTheme.AMBER -> if (isFa) "کهربایی" else "Amber"
+                                            AppAccentTheme.ROSE -> if (isFa) "رز" else "Rose"
+                                        }
+                                    )
+                                }
+                            )
+                        }
+                    }
+
+                    // Privacy Mode
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(if (isFa) "حالت حریم خصوصی" else "Privacy Mode")
+                            Text(
+                                text = if (isFa) "عدم ذخیره موقعیت پخش" else "Do not save resume history",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
+                            )
+                        }
+                        Switch(
+                            checked = privacyMode,
+                            onCheckedChange = { onTogglePrivacyMode() }
+                        )
+                    }
+
+                    // Default Subtitle Size
+                    Column {
+                        Text(
+                            if (isFa) "اندازه زیرنویس: ${subtitleSizeSp.toInt()}sp"
+                            else "Subtitle Size: ${subtitleSizeSp.toInt()}sp"
+                        )
+                        Slider(
+                            value = subtitleSizeSp,
+                            onValueChange = {
+                                subtitleSizeSp = it
+                                PlaybackPrefs.saveSubtitleSize(context, it)
+                            },
+                            valueRange = 12f..34f
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showSettingsDialog = false }) {
+                    Text(if (isFa) "بستن" else "Close")
+                }
+            }
+        )
     }
 
     editorItem?.let { item ->
