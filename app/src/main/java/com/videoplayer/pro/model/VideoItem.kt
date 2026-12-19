@@ -15,6 +15,12 @@ data class VideoItem(
     val artist: String? = null
 )
 
+data class CustomPlaylist(
+    val id: String,
+    val name: String,
+    val itemUris: List<String>
+)
+
 enum class SortMode {
     DATE_DESC,
     NAME_ASC,
@@ -29,6 +35,7 @@ enum class AppLanguage {
 enum class HomeTab {
     VIDEOS,
     FOLDERS,
+    PLAYLISTS,
     AUDIO,
     PRIVATE
 }
