@@ -63,10 +63,10 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            var darkTheme by remember { mutableStateOf(true) }
+            var darkTheme by remember { mutableStateOf(PlaybackPrefs.isDarkTheme(this@MainActivity)) }
             var accentTheme by remember { mutableStateOf(PlaybackPrefs.getAccentTheme(this@MainActivity)) }
             var sortMode by remember { mutableStateOf(PlaybackPrefs.getSortMode(this@MainActivity)) }
-            var language by remember { mutableStateOf(AppLanguage.FA) }
+            var language by remember { mutableStateOf(PlaybackPrefs.getLanguage(this@MainActivity)) }
             var privacyMode by remember { mutableStateOf(PlaybackPrefs.isPrivacyMode(this@MainActivity)) }
             var hiddenUris by remember { mutableStateOf(PlaybackPrefs.getHiddenUris(this@MainActivity)) }
             var crashReport by remember { mutableStateOf(CrashRecoveryHandler.getLastCrashReport(this@MainActivity)) }
@@ -148,7 +148,10 @@ class MainActivity : ComponentActivity() {
                             sortMode = mode
                             PlaybackPrefs.saveSortMode(this@MainActivity, mode)
                         },
-                        onDarkThemeChange = { darkTheme = it },
+                        onDarkThemeChange = { isDark ->
+                            darkTheme = isDark
+                            PlaybackPrefs.saveDarkTheme(this@MainActivity, isDark)
+                        },
                         onAccentThemeChange = { theme ->
                             accentTheme = theme
                             PlaybackPrefs.saveAccentTheme(this@MainActivity, theme)
@@ -157,7 +160,10 @@ class MainActivity : ComponentActivity() {
                             privacyMode = !privacyMode
                             PlaybackPrefs.setPrivacyMode(this@MainActivity, privacyMode)
                         },
-                        onLanguageChange = { language = it },
+                        onLanguageChange = { lang ->
+                            language = lang
+                            PlaybackPrefs.saveLanguage(this@MainActivity, lang)
+                        },
                         onToggleHideVideo = { item ->
                             hiddenUris = PlaybackPrefs.toggleHiddenUri(this@MainActivity, item.uri.toString())
                         },
