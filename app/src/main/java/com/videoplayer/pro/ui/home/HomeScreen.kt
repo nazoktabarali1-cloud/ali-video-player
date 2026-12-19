@@ -1,6 +1,7 @@
 package com.videoplayer.pro.ui.home
 
 import android.net.Uri
+import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,8 +20,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
+import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.automirrored.filled.Sort
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Info
@@ -48,8 +53,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -70,8 +75,10 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.videoplayer.pro.data.MediaDetails
 import com.videoplayer.pro.data.PlaybackPrefs
+import com.videoplayer.pro.data.PlaylistStorage
 import com.videoplayer.pro.data.VideoRepository
 import com.videoplayer.pro.model.AppLanguage
+import com.videoplayer.pro.model.CustomPlaylist
 import com.videoplayer.pro.model.HomeTab
 import com.videoplayer.pro.model.SortMode
 import com.videoplayer.pro.model.VideoItem
@@ -101,11 +108,18 @@ fun HomeScreen(
 
     var activeTab by remember { mutableStateOf(HomeTab.VIDEOS) }
     var selectedFolder by remember { mutableStateOf<String?>(null) }
+    var selectedPlaylistId by remember { mutableStateOf<String?>(null) }
     var searchQuery by remember { mutableStateOf("") }
     var sortMode by remember { mutableStateOf(SortMode.DATE_DESC) }
     var showSortMenu by remember { mutableStateOf(false) }
     var showStreamDialog by remember { mutableStateOf(false) }
     var streamUrl by remember { mutableStateOf("") }
+
+    // Custom playlists states
+    var playlists by remember { mutableStateOf(PlaylistStorage.loadPlaylists(context)) }
+    var showCreatePlaylistDialog by remember { mutableStateOf(false) }
+    var newPlaylistName by remember { mutableStateOf("") }
+    var itemToAddToPlaylist by remember { mutableStateOf<VideoItem?>(null) }
 
     // Metadata dialog
     var infoItem by remember { mutableStateOf<VideoItem?>(null) }
@@ -123,13 +137,21 @@ fun HomeScreen(
     val privateVideos = remember(videos, hiddenUris) {
         videos.filter { hiddenUris.contains(it.uri.toString()) }
     }
+    val allMediaMap = remember(publicVideos, audios) {
+        (publicVideos + audios).associateBy { it.uri.toString() }
+    }
     val folderGroups = remember(publicVideos) {
         publicVideos.groupBy { it.folderName }.toList().sortedBy { it.first.lowercase(Locale.ROOT) }
+    }
+    val activePlaylist = remember(playlists, selectedPlaylistId) {
+        playlists.find { it.id == selectedPlaylistId }
     }
 
     val currentList: List<VideoItem> = remember(
         activeTab,
         selectedFolder,
+        activePlaylist,
+        allMediaMap,
         publicVideos,
         privateVideos,
         audios,
@@ -143,6 +165,7 @@ fun HomeScreen(
             } else {
                 emptyList()
             }
+            HomeTab.PLAYLISTS -> activePlaylist?.itemUris?.mapNotNull { allMediaMap[it] } ?: emptyList()
             HomeTab.AUDIO -> audios
             HomeTab.PRIVATE -> privateVideos
         }
@@ -174,15 +197,21 @@ fun HomeScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    if (activeTab == HomeTab.FOLDERS && selectedFolder != null) {
-                        Text(selectedFolder!!, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    } else {
-                        Text(if (isFa) "پخش ویدیو" else "Video Player")
+                    val title = when {
+                        activeTab == HomeTab.FOLDERS && selectedFolder != null -> selectedFolder!!
+                        activeTab == HomeTab.PLAYLISTS && activePlaylist != null -> activePlaylist.name
+                        else -> if (isFa) "پخش ویدیو" else "Video Player"
                     }
+                    Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 },
                 navigationIcon = {
-                    if (activeTab == HomeTab.FOLDERS && selectedFolder != null) {
-                        IconButton(onClick = { selectedFolder = null }) {
+                    if ((activeTab == HomeTab.FOLDERS && selectedFolder != null) ||
+                        (activeTab == HomeTab.PLAYLISTS && activePlaylist != null)
+                    ) {
+                        IconButton(onClick = {
+                            if (activeTab == HomeTab.FOLDERS) selectedFolder = null
+                            if (activeTab == HomeTab.PLAYLISTS) selectedPlaylistId = null
+                        }) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                         }
                     }
@@ -242,8 +271,17 @@ fun HomeScreen(
             )
         },
         floatingActionButton = {
-            FloatingActionButton(onClick = { showStreamDialog = true }) {
-                Icon(Icons.Default.Link, contentDescription = "Stream URL")
+            if (activeTab == HomeTab.PLAYLISTS && activePlaylist == null) {
+                FloatingActionButton(onClick = {
+                    newPlaylistName = ""
+                    showCreatePlaylistDialog = true
+                }) {
+                    Icon(Icons.Default.Add, contentDescription = "Create Playlist")
+                }
+            } else {
+                FloatingActionButton(onClick = { showStreamDialog = true }) {
+                    Icon(Icons.Default.Link, contentDescription = "Stream URL")
+                }
             }
         }
     ) { innerPadding ->
@@ -252,10 +290,14 @@ fun HomeScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            TabRow(selectedTabIndex = activeTab.ordinal) {
+            ScrollableTabRow(
+                selectedTabIndex = activeTab.ordinal,
+                edgePadding = 8.dp
+            ) {
                 val tabs = listOf(
                     HomeTab.VIDEOS to (if (isFa) "ویدیوها" else "Videos"),
                     HomeTab.FOLDERS to (if (isFa) "پوشه‌ها" else "Folders"),
+                    HomeTab.PLAYLISTS to (if (isFa) "لیست‌ها" else "Playlists"),
                     HomeTab.AUDIO to (if (isFa) "موسیقی" else "Audio"),
                     HomeTab.PRIVATE to (if (isFa) "خصوصی" else "Private")
                 )
@@ -270,6 +312,7 @@ fun HomeScreen(
                             } else {
                                 activeTab = tab
                                 if (tab != HomeTab.FOLDERS) selectedFolder = null
+                                if (tab != HomeTab.PLAYLISTS) selectedPlaylistId = null
                             }
                         },
                         text = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) }
@@ -319,6 +362,52 @@ fun HomeScreen(
                             }
                         }
                     }
+                } else if (activeTab == HomeTab.PLAYLISTS && activePlaylist == null) {
+                    if (playlists.isEmpty()) {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    if (isFa) "هنوز لیست پخشی نساخته‌اید."
+                                    else "No custom playlists yet."
+                                )
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Button(onClick = {
+                                    newPlaylistName = ""
+                                    showCreatePlaylistDialog = true
+                                }) {
+                                    Icon(Icons.Default.Add, contentDescription = null)
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(if (isFa) "ایجاد لیست پخش جدید" else "Create Playlist")
+                                }
+                            }
+                        }
+                    } else {
+                        val visiblePlaylists = if (searchQuery.isBlank()) {
+                            playlists
+                        } else {
+                            playlists.filter { it.name.contains(searchQuery, ignoreCase = true) }
+                        }
+                        LazyColumn(
+                            contentPadding = PaddingValues(top = 6.dp, bottom = 88.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            items(visiblePlaylists, key = { it.id }) { pl ->
+                                val count = pl.itemUris.count { allMediaMap.containsKey(it) }
+                                PlaylistRowCard(
+                                    playlist = pl,
+                                    itemCount = count,
+                                    isFa = isFa,
+                                    onClick = { selectedPlaylistId = pl.id },
+                                    onDelete = {
+                                        playlists = PlaylistStorage.deletePlaylist(context, pl.id)
+                                    }
+                                )
+                            }
+                        }
+                    }
                 } else if (activeTab == HomeTab.FOLDERS && selectedFolder == null) {
                     if (folderGroups.isEmpty()) {
                         EmptyState(isFa = isFa, onRefresh = onRefresh, onPickFile = onPickFile)
@@ -362,7 +451,19 @@ fun HomeScreen(
                         }
                     }
                 } else if (currentList.isEmpty()) {
-                    EmptyState(isFa = isFa, onRefresh = onRefresh, onPickFile = onPickFile)
+                    if (activeTab == HomeTab.PLAYLISTS && activePlaylist != null) {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                if (isFa) "این لیست پخش خالی است. از تب ویدیوها یا موسیقی با دکمه + فایل اضافه کنید."
+                                else "This playlist is empty. Tap + on any video or audio to add it."
+                            )
+                        }
+                    } else {
+                        EmptyState(isFa = isFa, onRefresh = onRefresh, onPickFile = onPickFile)
+                    }
                 } else {
                     LazyColumn(
                         contentPadding = PaddingValues(top = 6.dp, bottom = 88.dp),
@@ -372,8 +473,19 @@ fun HomeScreen(
                             MediaRowCard(
                                 item = item,
                                 isHidden = hiddenUris.contains(item.uri.toString()),
-                                showHideAction = !item.isAudio,
+                                showHideAction = !item.isAudio && activeTab != HomeTab.PLAYLISTS,
+                                inPlaylistView = activeTab == HomeTab.PLAYLISTS && activePlaylist != null,
                                 onClick = { onPlayVideo(item, currentList) },
+                                onAddToPlaylistClick = { itemToAddToPlaylist = item },
+                                onRemoveFromPlaylistClick = {
+                                    activePlaylist?.let { pl ->
+                                        playlists = PlaylistStorage.removeItemFromPlaylist(
+                                            context = context,
+                                            playlistId = pl.id,
+                                            itemUri = item.uri.toString()
+                                        )
+                                    }
+                                },
                                 onInfoClick = { infoItem = item },
                                 onHideClick = { onToggleHideVideo(item) }
                             )
@@ -382,6 +494,111 @@ fun HomeScreen(
                 }
             }
         }
+    }
+
+    if (showCreatePlaylistDialog) {
+        AlertDialog(
+            onDismissRequest = { showCreatePlaylistDialog = false },
+            title = { Text(if (isFa) "ایجاد لیست پخش جدید" else "New Playlist") },
+            text = {
+                OutlinedTextField(
+                    value = newPlaylistName,
+                    onValueChange = { newPlaylistName = it },
+                    placeholder = { Text(if (isFa) "نام لیست پخش..." else "Playlist name...") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val trimmed = newPlaylistName.trim()
+                    if (trimmed.isNotEmpty()) {
+                        playlists = PlaylistStorage.createPlaylist(context, trimmed)
+                        showCreatePlaylistDialog = false
+                        newPlaylistName = ""
+                    }
+                }) {
+                    Text(if (isFa) "ایجاد" else "Create")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCreatePlaylistDialog = false }) {
+                    Text(if (isFa) "انصراف" else "Cancel")
+                }
+            }
+        )
+    }
+
+    itemToAddToPlaylist?.let { mediaItem ->
+        AlertDialog(
+            onDismissRequest = { itemToAddToPlaylist = null },
+            title = { Text(if (isFa) "افزودن به لیست پخش" else "Add to Playlist") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (playlists.isEmpty()) {
+                        Text(
+                            if (isFa) "هنوز لیست پخشی وجود ندارد. ابتدا یک لیست بسازید."
+                            else "No playlists yet. Create one first."
+                        )
+                    } else {
+                        playlists.forEach { pl ->
+                            val alreadyIn = pl.itemUris.contains(mediaItem.uri.toString())
+                            Card(
+                                shape = RoundedCornerShape(10.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        playlists = PlaylistStorage.addItemToPlaylist(
+                                            context = context,
+                                            playlistId = pl.id,
+                                            itemUri = mediaItem.uri.toString()
+                                        )
+                                        val msg = if (alreadyIn) {
+                                            if (isFa) "قبلاً در «${pl.name}» وجود دارد" else "Already in ${pl.name}"
+                                        } else {
+                                            if (isFa) "به «${pl.name}» اضافه شد" else "Added to ${pl.name}"
+                                        }
+                                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                        itemToAddToPlaylist = null
+                                    }
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(pl.name, style = MaterialTheme.typography.bodyLarge)
+                                    if (alreadyIn) {
+                                        Text(
+                                            if (isFa) "موجود" else "Added",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    TextButton(onClick = {
+                        itemToAddToPlaylist = null
+                        newPlaylistName = ""
+                        showCreatePlaylistDialog = true
+                    }) {
+                        Icon(Icons.Default.Add, contentDescription = null)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(if (isFa) "ساخت لیست پخش جدید" else "Create New Playlist")
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { itemToAddToPlaylist = null }) {
+                    Text(if (isFa) "بستن" else "Close")
+                }
+            }
+        )
     }
 
     if (showStreamDialog) {
@@ -531,6 +748,53 @@ fun HomeScreen(
 }
 
 @Composable
+private fun PlaylistRowCard(
+    playlist: CustomPlaylist,
+    itemCount: Int,
+    isFa: Boolean,
+    onClick: () -> Unit,
+    onDelete: () -> Unit
+) {
+    Card(
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.PlaylistPlay,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(40.dp)
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(playlist.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    text = if (isFa) "$itemCount فایل" else "$itemCount items",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
+                )
+            }
+            IconButton(onClick = onDelete) {
+                Icon(
+                    imageVector = Icons.Default.Delete,
+                    contentDescription = "Delete Playlist",
+                    tint = MaterialTheme.colorScheme.error
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun EmptyState(
     isFa: Boolean,
     onRefresh: () -> Unit,
@@ -562,7 +826,10 @@ private fun MediaRowCard(
     item: VideoItem,
     isHidden: Boolean,
     showHideAction: Boolean,
+    inPlaylistView: Boolean,
     onClick: () -> Unit,
+    onAddToPlaylistClick: () -> Unit,
+    onRemoveFromPlaylistClick: () -> Unit,
     onInfoClick: () -> Unit,
     onHideClick: () -> Unit
 ) {
@@ -576,14 +843,14 @@ private fun MediaRowCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 10.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
                 imageVector = if (item.isAudio) Icons.Default.MusicNote else Icons.Default.PlayCircle,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(40.dp)
+                modifier = Modifier.size(38.dp)
             )
             Spacer(modifier = Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -601,6 +868,24 @@ private fun MediaRowCard(
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            if (inPlaylistView) {
+                IconButton(onClick = onRemoveFromPlaylistClick) {
+                    Icon(
+                        imageVector = Icons.Default.Delete,
+                        contentDescription = "Remove from Playlist",
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            } else {
+                IconButton(onClick = onAddToPlaylistClick) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.PlaylistAdd,
+                        contentDescription = "Add to Playlist",
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }
