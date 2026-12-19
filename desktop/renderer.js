@@ -1,41 +1,53 @@
-const STORE_KEY = 'ali_player_win_prefs_v1';
+const STORE_KEY = 'ali_player_win_prefs_v2';
 
 const I18N = {
   fa: {
-    videos: 'ویدیوها', audio: 'موسیقی', playlists: 'لیست‌های پخش', settings: 'تنظیمات',
+    videos: 'ویدیوها', folders: 'پوشه‌ها', playlists: 'لیست‌های پخش', audio: 'موسیقی',
+    private: 'خصوصی', settings: 'تنظیمات',
     openFile: 'باز کردن فایل', openFolder: 'افزودن پوشه', openStream: 'پخش لینک استریم',
     sortNewest: 'جدیدترین', sortName: 'بر اساس نام', sortSize: 'بیشترین حجم',
     newPlaylist: '＋ لیست جدید', settingsTitle: 'تنظیمات Ali Player',
     language: 'زبان برنامه', languageDesc: 'تغییر جهت صفحه بین فارسی (RTL) و انگلیسی (LTR)',
     theme: 'تم ظاهری', dark: 'تاریک', light: 'روشن', accent: 'رنگ اصلی',
     persist: 'حفظ دائمی تنظیمات پخش', persistDesc: 'اکولایزر، فیلتر تصویر، سرعت و نسبت تصویر ذخیره شوند',
+    privacyMode: 'حالت حریم خصوصی', privacyDesc: 'عدم ذخیره موقعیت پخش (Resume)',
     subtitleSize: 'اندازه پیش‌فرض زیرنویس', resetAll: 'بازنشانی تنظیمات ذخیره شده پخش',
     eqTitle: 'اکولایزر صوتی', filterTitle: 'فیلتر و تنظیم تصویر', subTitle: 'زیرنویس',
     normal: 'عادی', bw: 'سیاه‌وسفید', warm: 'گرم', cool: 'سرد',
     brightness: 'روشنایی', contrast: 'کنتراست', saturation: 'اشباع رنگ',
-    loadSub: 'بارگذاری فایل زیرنویس (SRT/VTT)', reset: 'بازنشانی',
-    cancel: 'انصراف', confirm: 'تایید', alwaysSave: 'همیشه ذخیره شود', once: 'فقط این بار',
+    loadSub: 'بارگذاری زیرنویس (SRT/VTT/ASS)', reset: 'بازنشانی',
+    cancel: 'انصراف', confirm: 'تایید', close: 'بستن',
+    alwaysSave: 'همیشه ذخیره شود', once: 'فقط این بار',
     empty: 'فایلی اینجا نیست. یک فایل/پوشه انتخاب کنید یا روی این صفحه بکشید (Drag & Drop).',
     searchPlaceholder: 'جستجو در فایل‌ها...', streamPrompt: 'لینک مستقیم ویدیو یا استریم را وارد کنید',
-    playlistPrompt: 'نام لیست پخش جدید را وارد کنید'
+    playlistPrompt: 'نام لیست پخش جدید را وارد کنید',
+    setPinPrompt: 'تنظیم رمز ۴ تا ۶ رقمی برای بخش خصوصی',
+    unlockPinPrompt: 'رمز بخش خصوصی را وارد کنید',
+    metadataTitle: 'اطلاعات فایل', addToPlaylistTitle: 'افزودن به لیست پخش'
   },
   en: {
-    videos: 'Videos', audio: 'Audio', playlists: 'Playlists', settings: 'Settings',
+    videos: 'Videos', folders: 'Folders', playlists: 'Playlists', audio: 'Audio',
+    private: 'Private', settings: 'Settings',
     openFile: 'Open File', openFolder: 'Add Folder', openStream: 'Stream URL',
     sortNewest: 'Newest', sortName: 'Name', sortSize: 'Size',
     newPlaylist: '＋ New Playlist', settingsTitle: 'Ali Player Settings',
     language: 'Language', languageDesc: 'Switch between Persian (RTL) and English (LTR)',
     theme: 'Appearance', dark: 'Dark', light: 'Light', accent: 'Accent Color',
     persist: 'Always Remember Player Settings', persistDesc: 'Keep EQ, video filters, speed & aspect ratio',
+    privacyMode: 'Privacy Mode', privacyDesc: 'Do not save resume history',
     subtitleSize: 'Default Subtitle Size', resetAll: 'Reset Saved Player Settings',
     eqTitle: 'Audio Equalizer', filterTitle: 'Image Filters', subTitle: 'Subtitles',
     normal: 'Normal', bw: 'B&W', warm: 'Warm', cool: 'Cool',
     brightness: 'Brightness', contrast: 'Contrast', saturation: 'Saturation',
-    loadSub: 'Load Subtitle File (SRT/VTT)', reset: 'Reset',
-    cancel: 'Cancel', confirm: 'Confirm', alwaysSave: 'Always Save', once: 'Once',
+    loadSub: 'Load Subtitle (SRT/VTT/ASS)', reset: 'Reset',
+    cancel: 'Cancel', confirm: 'Confirm', close: 'Close',
+    alwaysSave: 'Always Save', once: 'Once',
     empty: 'No files yet. Open a file/folder or Drag & Drop media here.',
     searchPlaceholder: 'Search media...', streamPrompt: 'Enter direct video or stream URL',
-    playlistPrompt: 'Enter new playlist name'
+    playlistPrompt: 'Enter new playlist name',
+    setPinPrompt: 'Set a 4-6 digit PIN for Private Vault',
+    unlockPinPrompt: 'Enter PIN to unlock Private Vault',
+    metadataTitle: 'File Metadata', addToPlaylistTitle: 'Add to Playlist'
   }
 };
 
@@ -45,6 +57,7 @@ const defaultState = {
   accent: 'blue',
   sort: 'date',
   persistSettings: true,
+  privacyMode: false,
   subSize: 22,
   eqEnabled: false,
   eqBands: [0, 0, 0, 0, 0],
@@ -56,6 +69,8 @@ const defaultState = {
   aspectIndex: 0,
   loop: false,
   shuffle: false,
+  vaultPinHash: '',
+  hiddenPaths: [],
   library: [],
   playlists: [],
   resumePositions: {}
@@ -71,6 +86,10 @@ function loadState() {
 
 let state = loadState();
 let currentView = 'videos';
+let selectedFolder = null;
+let selectedPlaylistId = null;
+let isVaultUnlocked = false;
+let isPlayerLocked = false;
 let activeQueue = [];
 let activeIndex = -1;
 let pointA = null;
@@ -93,6 +112,11 @@ const eqFreqs = [60, 230, 910, 3600, 14000];
 
 const $ = (id) => document.getElementById(id);
 const videoEl = $('videoEl');
+
+async function sha256(str) {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(str));
+  return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, '0')).join('');
+}
 
 function saveState() {
   localStorage.setItem(STORE_KEY, JSON.stringify(state));
@@ -145,6 +169,7 @@ function applyAppearance() {
   $('searchInput').placeholder = dict.searchPlaceholder;
   $('sortSelect').value = state.sort;
   $('chkPersist').checked = state.persistSettings;
+  $('chkPrivacy').checked = state.privacyMode;
   $('rngSubSize').value = state.subSize;
   $('lblSubSize').textContent = `${state.subSize}px`;
   $('subtitleOverlay').style.fontSize = `${state.subSize}px`;
@@ -160,15 +185,159 @@ function applyAppearance() {
   $('btnFilterSaveMode').classList.toggle('active', state.persistSettings);
 }
 
+function openInfoModal(title, bodyHtml) {
+  $('infoModalTitle').textContent = title;
+  $('infoModalBody').innerHTML = bodyHtml;
+  $('infoModalBackdrop').classList.remove('hidden');
+}
+
+$('infoModalClose').onclick = () => $('infoModalBackdrop').classList.add('hidden');
+
+function openModal(title, onConfirm, isPassword = false) {
+  $('modalTitle').textContent = title;
+  $('modalInput').value = '';
+  $('modalInput').type = isPassword ? 'password' : 'text';
+  $('modalBackdrop').classList.remove('hidden');
+  $('modalInput').focus();
+  $('modalConfirm').onclick = () => {
+    const val = $('modalInput').value.trim();
+    $('modalBackdrop').classList.add('hidden');
+    if (val) onConfirm(val);
+  };
+  $('modalCancel').onclick = () => $('modalBackdrop').classList.add('hidden');
+}
+
+function createMediaCard(item, queue, index, inPlaylistObj = null) {
+  const isHidden = state.hiddenPaths.includes(item.path);
+  const card = document.createElement('div');
+  card.className = 'media-card glass';
+  card.innerHTML = `
+    <div class="card-thumb">${item.isAudio ? '🎵' : '▶'}</div>
+    <div class="card-title">${item.name}</div>
+    <div class="card-meta ltr">${item.folder || 'Local'} • ${formatSize(item.size)}</div>
+    <div class="card-actions">
+      ${inPlaylistObj
+        ? `<button class="card-act-btn danger act-remove-pl" title="Remove">🗑</button>`
+        : `<button class="card-act-btn act-add-pl" title="Add to Playlist">＋</button>`}
+      ${!item.isAudio && !inPlaylistObj
+        ? `<button class="card-act-btn act-hide" title="Hide/Unhide">${isHidden ? '🔓' : '🔒'}</button>`
+        : ''}
+      <button class="card-act-btn act-info" title="Info">ⓘ</button>
+    </div>
+  `;
+
+  card.onclick = () => playQueue(queue, index);
+  card.querySelector('.act-info').onclick = (e) => {
+    e.stopPropagation();
+    const isFa = state.lang === 'fa';
+    openInfoModal(
+      I18N[state.lang].metadataTitle,
+      `<div><b>${isFa ? 'نام' : 'Name'}:</b> ${item.name}</div>
+       <div><b>${isFa ? 'پوشه' : 'Folder'}:</b> ${item.folder || 'Local'}</div>
+       <div class="ltr"><b>${isFa ? 'حجم' : 'Size'}:</b> ${formatSize(item.size)}</div>
+       <div class="ltr"><b>${isFa ? 'نوع' : 'Type'}:</b> ${item.isAudio ? 'Audio' : 'Video'}</div>
+       <div class="ltr"><b>${isFa ? 'مسیر' : 'Path'}:</b> ${item.path}</div>`
+    );
+  };
+
+  const hideBtn = card.querySelector('.act-hide');
+  if (hideBtn) {
+    hideBtn.onclick = (e) => {
+      e.stopPropagation();
+      if (state.hiddenPaths.includes(item.path)) {
+        state.hiddenPaths = state.hiddenPaths.filter((p) => p !== item.path);
+      } else {
+        state.hiddenPaths.push(item.path);
+      }
+      saveState();
+      renderLibrary();
+    };
+  }
+
+  const addPlBtn = card.querySelector('.act-add-pl');
+  if (addPlBtn) {
+    addPlBtn.onclick = (e) => {
+      e.stopPropagation();
+      if (!state.playlists.length) {
+        openModal(I18N[state.lang].playlistPrompt, (name) => {
+          state.playlists.push({ id: String(Date.now()), name, paths: [item.path] });
+          saveState();
+          showToast(state.lang === 'fa' ? `به «${name}» اضافه شد` : `Added to ${name}`);
+        });
+        return;
+      }
+      const html = state.playlists.map((pl) =>
+        `<button class="btn-ghost full" data-pick-pl="${pl.id}">${pl.name} (${pl.paths.length})</button>`
+      ).join('');
+      openInfoModal(I18N[state.lang].addToPlaylistTitle, html);
+      document.querySelectorAll('[data-pick-pl]').forEach((btn) => {
+        btn.onclick = () => {
+          const target = state.playlists.find((p) => p.id === btn.dataset.pickPl);
+          if (target && !target.paths.includes(item.path)) {
+            target.paths.push(item.path);
+            saveState();
+          }
+          $('infoModalBackdrop').classList.add('hidden');
+          showToast(state.lang === 'fa' ? `به «${target.name}» اضافه شد` : `Added to ${target.name}`);
+        };
+      });
+    };
+  }
+
+  const remPlBtn = card.querySelector('.act-remove-pl');
+  if (remPlBtn && inPlaylistObj) {
+    remPlBtn.onclick = (e) => {
+      e.stopPropagation();
+      inPlaylistObj.paths = inPlaylistObj.paths.filter((p) => p !== item.path);
+      saveState();
+      renderLibrary();
+    };
+  }
+
+  return card;
+}
+
 function renderLibrary() {
   const grid = $('dropZone');
   grid.innerHTML = '';
   const dict = I18N[state.lang];
   const q = $('searchInput').value.trim().toLowerCase();
 
-  $('btnCreatePlaylist').classList.toggle('hidden', currentView !== 'playlists');
+  $('btnCreatePlaylist').classList.toggle('hidden', currentView !== 'playlists' || !!selectedPlaylistId);
+  const showBack = (currentView === 'folders' && !!selectedFolder) || (currentView === 'playlists' && !!selectedPlaylistId);
+  $('btnBackSubView').classList.toggle('hidden', !showBack);
+  $('subViewTitle').classList.toggle('hidden', !showBack);
 
-  if (currentView === 'playlists') {
+  const sortList = (arr) => arr.sort((a, b) => {
+    if (state.sort === 'name') return a.name.localeCompare(b.name);
+    if (state.sort === 'size') return (b.size || 0) - (a.size || 0);
+    return (b.mtime || 0) - (a.mtime || 0);
+  });
+
+  if (currentView === 'folders' && !selectedFolder) {
+    const publicVideos = state.library.filter((m) => !m.isAudio && !state.hiddenPaths.includes(m.path));
+    const groups = {};
+    publicVideos.forEach((m) => {
+      const key = m.folder || 'Local';
+      if (!groups[key]) groups[key] = [];
+      groups[key].push(m);
+    });
+    const keys = Object.keys(groups).sort((a, b) => a.localeCompare(b));
+    if (!keys.length) {
+      grid.innerHTML = `<div class="empty-state"><div class="empty-icon">📁</div><p>${dict.empty}</p></div>`;
+      return;
+    }
+    keys.forEach((folderName) => {
+      const card = document.createElement('div');
+      card.className = 'media-card glass';
+      card.innerHTML = `<div class="card-thumb">📁</div><div class="card-title">${folderName}</div><div class="card-meta">${groups[folderName].length} videos</div>`;
+      card.onclick = () => { selectedFolder = folderName; renderLibrary(); };
+      grid.appendChild(card);
+    });
+    return;
+  }
+
+  if (currentView === 'playlists' && !selectedPlaylistId) {
     if (!state.playlists.length) {
       grid.innerHTML = `<div class="empty-state"><div class="empty-icon">📑</div><p>${dict.empty}</p></div>`;
       return;
@@ -176,23 +345,44 @@ function renderLibrary() {
     state.playlists.forEach((pl) => {
       const card = document.createElement('div');
       card.className = 'media-card glass';
-      card.innerHTML = `<div class="card-thumb">📑</div><div class="card-title">${pl.name}</div><div class="card-meta">${pl.items.length} items</div>`;
-      card.onclick = () => {
-        if (pl.items.length) playQueue(pl.items, 0);
-        else showToast(state.lang === 'fa' ? 'این لیست خالی است' : 'Playlist is empty');
+      card.innerHTML = `
+        <div class="card-thumb">📑</div>
+        <div class="card-title">${pl.name}</div>
+        <div class="card-meta">${pl.paths.length} items</div>
+        <div class="card-actions"><button class="card-act-btn danger act-del-pl">🗑</button></div>
+      `;
+      card.onclick = () => { selectedPlaylistId = pl.id; renderLibrary(); };
+      card.querySelector('.act-del-pl').onclick = (e) => {
+        e.stopPropagation();
+        state.playlists = state.playlists.filter((x) => x.id !== pl.id);
+        saveState();
+        renderLibrary();
       };
       grid.appendChild(card);
     });
     return;
   }
 
-  let list = state.library.filter((m) => (currentView === 'audio' ? m.isAudio : !m.isAudio));
+  let list = [];
+  let activePl = null;
+  if (currentView === 'videos') {
+    list = state.library.filter((m) => !m.isAudio && !state.hiddenPaths.includes(m.path));
+  } else if (currentView === 'folders' && selectedFolder) {
+    $('subViewTitle').textContent = selectedFolder;
+    list = state.library.filter((m) => !m.isAudio && !state.hiddenPaths.includes(m.path) && (m.folder || 'Local') === selectedFolder);
+  } else if (currentView === 'playlists' && selectedPlaylistId) {
+    activePl = state.playlists.find((p) => p.id === selectedPlaylistId) || null;
+    $('subViewTitle').textContent = activePl ? activePl.name : '';
+    const map = new Map(state.library.map((m) => [m.path, m]));
+    list = activePl ? activePl.paths.map((p) => map.get(p)).filter(Boolean) : [];
+  } else if (currentView === 'audio') {
+    list = state.library.filter((m) => m.isAudio);
+  } else if (currentView === 'private') {
+    list = state.library.filter((m) => !m.isAudio && state.hiddenPaths.includes(m.path));
+  }
+
   if (q) list = list.filter((m) => m.name.toLowerCase().includes(q) || (m.folder || '').toLowerCase().includes(q));
-  list.sort((a, b) => {
-    if (state.sort === 'name') return a.name.localeCompare(b.name);
-    if (state.sort === 'size') return (b.size || 0) - (a.size || 0);
-    return (b.mtime || 0) - (a.mtime || 0);
-  });
+  sortList(list);
 
   if (!list.length) {
     grid.innerHTML = `<div class="empty-state"><div class="empty-icon">🎬</div><p>${dict.empty}</p></div>`;
@@ -200,15 +390,7 @@ function renderLibrary() {
   }
 
   list.forEach((item, idx) => {
-    const card = document.createElement('div');
-    card.className = 'media-card glass';
-    card.innerHTML = `
-      <div class="card-thumb">${item.isAudio ? '🎵' : '▶'}</div>
-      <div class="card-title">${item.name}</div>
-      <div class="card-meta ltr">${item.folder || 'Local'} • ${formatSize(item.size)}</div>
-    `;
-    card.onclick = () => playQueue(list, idx);
-    grid.appendChild(card);
+    grid.appendChild(createMediaCard(item, list, idx, activePl));
   });
 }
 
@@ -289,6 +471,11 @@ function playQueue(queue, index) {
   const item = queue[index];
   if (!item) return;
 
+  isPlayerLocked = false;
+  $('playerTopBar').classList.remove('hidden');
+  $('playerBottomBar').classList.remove('hidden');
+  $('btnUnlockPlayer').classList.add('hidden');
+
   pointA = null;
   pointB = null;
   rotation = 0;
@@ -312,7 +499,7 @@ function playQueue(queue, index) {
   applyVideoFilters();
   applyTransform();
 
-  const savedPos = state.resumePositions[item.path] || 0;
+  const savedPos = !state.privacyMode ? (state.resumePositions[item.path] || 0) : 0;
   videoEl.onloadedmetadata = () => {
     if (savedPos > 2 && savedPos < videoEl.duration - 5) videoEl.currentTime = savedPos;
     videoEl.play().catch(() => {});
@@ -341,7 +528,28 @@ function parseSrtTime(t) {
   return Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) + Number(m[4]) / 1000;
 }
 
-function parseSubtitleText(raw) {
+function parseAssTime(t) {
+  const m = t.trim().match(/(\d+):(\d{2}):(\d{2})\.(\d{2})/);
+  if (!m) return 0;
+  return Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) + Number(m[4]) / 100;
+}
+
+function parseSubtitleText(raw, ext = 'srt') {
+  if (ext === 'ass' || ext === 'ssa') {
+    const cues = [];
+    for (const line of raw.split(/\r?\n/)) {
+      if (!line.startsWith('Dialogue:')) continue;
+      const parts = line.split(',');
+      if (parts.length < 10) continue;
+      cues.push({
+        start: parseAssTime(parts[1]),
+        end: parseAssTime(parts[2]),
+        text: parts.slice(9).join(',').replace(/\{[^}]*\}/g, '').replace(/\\N/g, '\n')
+      });
+    }
+    return cues;
+  }
+
   const blocks = raw.replace(/\r/g, '').replace(/^WEBVTT\s*/i, '').split(/\n\n+/);
   const cues = [];
   for (const block of blocks) {
@@ -363,37 +571,62 @@ $('btnMinimize').onclick = () => window.aliAPI.minimize();
 $('btnMaximize').onclick = () => window.aliAPI.maximize();
 $('btnClose').onclick = () => window.aliAPI.close();
 
-// Sidebar nav
+// Sidebar Navigation
 document.querySelectorAll('.nav-item').forEach((btn) => {
   btn.onclick = () => {
+    const targetView = btn.dataset.view;
+    if (targetView === 'private' && !isVaultUnlocked) {
+      const promptMsg = state.vaultPinHash ? I18N[state.lang].unlockPinPrompt : I18N[state.lang].setPinPrompt;
+      openModal(promptMsg, async (pin) => {
+        if (!/^\d{4,6}$/.test(pin)) {
+          showToast(state.lang === 'fa' ? 'رمز باید ۴ تا ۶ رقم باشد' : 'PIN must be 4-6 digits');
+          return;
+        }
+        const hash = await sha256(pin);
+        if (!state.vaultPinHash) {
+          state.vaultPinHash = hash;
+          saveState();
+          isVaultUnlocked = true;
+        } else if (state.vaultPinHash === hash) {
+          isVaultUnlocked = true;
+        } else {
+          showToast(state.lang === 'fa' ? 'رمز اشتباه است' : 'Incorrect PIN');
+          return;
+        }
+        document.querySelectorAll('.nav-item').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        currentView = 'private';
+        selectedFolder = null;
+        selectedPlaylistId = null;
+        $('libraryView').classList.add('active');
+        $('settingsView').classList.remove('active');
+        renderLibrary();
+      }, true);
+      return;
+    }
+
     document.querySelectorAll('.nav-item').forEach((b) => b.classList.remove('active'));
     btn.classList.add('active');
-    currentView = btn.dataset.view;
+    currentView = targetView;
+    selectedFolder = null;
+    selectedPlaylistId = null;
     $('libraryView').classList.toggle('active', currentView !== 'settings');
     $('settingsView').classList.toggle('active', currentView === 'settings');
     renderLibrary();
   };
 });
 
+$('btnBackSubView').onclick = () => {
+  if (currentView === 'folders') selectedFolder = null;
+  if (currentView === 'playlists') selectedPlaylistId = null;
+  renderLibrary();
+};
+
 // Library actions
 $('btnOpenFile').onclick = async () => addItemsToLibrary(await window.aliAPI.openMediaDialog());
 $('btnOpenFolder').onclick = async () => addItemsToLibrary(await window.aliAPI.openFolderDialog());
 $('searchInput').oninput = renderLibrary;
 $('sortSelect').onchange = (e) => { state.sort = e.target.value; saveState(); renderLibrary(); };
-
-// Modal helper
-function openModal(title, onConfirm) {
-  $('modalTitle').textContent = title;
-  $('modalInput').value = '';
-  $('modalBackdrop').classList.remove('hidden');
-  $('modalInput').focus();
-  $('modalConfirm').onclick = () => {
-    const val = $('modalInput').value.trim();
-    $('modalBackdrop').classList.add('hidden');
-    if (val) onConfirm(val);
-  };
-  $('modalCancel').onclick = () => $('modalBackdrop').classList.add('hidden');
-}
 
 $('btnOpenStream').onclick = () => {
   openModal(I18N[state.lang].streamPrompt, (url) => {
@@ -404,7 +637,7 @@ $('btnOpenStream').onclick = () => {
 
 $('btnCreatePlaylist').onclick = () => {
   openModal(I18N[state.lang].playlistPrompt, (name) => {
-    state.playlists.push({ name, items: [] });
+    state.playlists.push({ id: String(Date.now()), name, paths: [] });
     saveState();
     renderLibrary();
   });
@@ -440,6 +673,7 @@ document.querySelectorAll('[data-accent-val]').forEach((b) => {
   b.onclick = () => { state.accent = b.dataset.accentVal; saveState(); applyAppearance(); };
 });
 $('chkPersist').onchange = (e) => { state.persistSettings = e.target.checked; saveState(); applyAppearance(); };
+$('chkPrivacy').onchange = (e) => { state.privacyMode = e.target.checked; saveState(); };
 $('rngSubSize').oninput = (e) => { state.subSize = Number(e.target.value); saveState(); applyAppearance(); };
 $('btnResetSettings').onclick = () => {
   state = { ...state, eqEnabled: false, eqBands: [0, 0, 0, 0, 0], filterPreset: 'normal', brightness: 1, contrast: 1, saturation: 1, speed: 1, aspectIndex: 0, loop: false, shuffle: false };
@@ -449,7 +683,20 @@ $('btnResetSettings').onclick = () => {
   showToast(state.lang === 'fa' ? 'تنظیمات پخش بازنشانی شد' : 'Player settings reset');
 };
 
-// Player controls
+// Player controls & Lock
+$('btnLockPlayer').onclick = () => {
+  isPlayerLocked = true;
+  $('playerTopBar').classList.add('hidden');
+  $('playerBottomBar').classList.add('hidden');
+  ['eqPanel', 'filterPanel', 'subPanel'].forEach((id) => $(id).classList.add('hidden'));
+  $('btnUnlockPlayer').classList.remove('hidden');
+};
+$('btnUnlockPlayer').onclick = () => {
+  isPlayerLocked = false;
+  $('playerTopBar').classList.remove('hidden');
+  $('playerBottomBar').classList.remove('hidden');
+  $('btnUnlockPlayer').classList.add('hidden');
+};
 $('btnBackPlayer').onclick = () => {
   videoEl.pause();
   $('playerView').classList.add('hidden');
@@ -465,7 +712,7 @@ $('btnFrameFwd').onclick = () => { videoEl.pause(); videoEl.currentTime = Math.m
 
 $('btnAB').onclick = () => {
   if (pointA === null) { pointA = videoEl.currentTime; $('btnAB').textContent = `A: ${formatTime(pointA)}`; }
-  else if (pointB === null && videoEl.currentTime > pointA) { pointB = videoEl.currentTime; $('btnAB').textContent = `A-B`; $('btnAB').classList.add('active'); }
+  else if (pointB === null && videoEl.currentTime > pointA) { pointB = videoEl.currentTime; $('btnAB').textContent = 'A-B'; $('btnAB').classList.add('active'); }
   else { pointA = null; pointB = null; $('btnAB').textContent = 'A-B'; $('btnAB').classList.remove('active'); }
 };
 
@@ -507,7 +754,7 @@ videoEl.ontimeupdate = () => {
   if (pointA !== null && pointB !== null && cur >= pointB) videoEl.currentTime = pointA;
 
   const activeItem = activeQueue[activeIndex];
-  if (activeItem && dur > 0) {
+  if (activeItem && dur > 0 && !state.privacyMode) {
     state.resumePositions[activeItem.path] = cur;
     if (Math.floor(cur) % 5 === 0) saveState();
   }
@@ -521,7 +768,6 @@ videoEl.ontimeupdate = () => {
   }
 };
 
-// Floating panels toggle
 function togglePanel(id) {
   ['eqPanel', 'filterPanel', 'subPanel'].forEach((p) => {
     if (p === id) $(p).classList.toggle('hidden');
@@ -532,12 +778,10 @@ $('btnEqMenu').onclick = () => { ensureEqualizer(); togglePanel('eqPanel'); };
 $('btnFilterMenu').onclick = () => togglePanel('filterPanel');
 $('btnSubMenu').onclick = () => togglePanel('subPanel');
 
-// EQ panel controls
 $('chkEqEnabled').onchange = (e) => { state.eqEnabled = e.target.checked; applyEq(); if (state.persistSettings) saveState(); };
 $('btnEqSaveMode').onclick = () => { state.persistSettings = !state.persistSettings; saveState(); applyAppearance(); };
 $('btnEqReset').onclick = () => { state.eqEnabled = false; state.eqBands = [0, 0, 0, 0, 0]; applyEq(); if (state.persistSettings) saveState(); };
 
-// Filter panel controls
 document.querySelectorAll('[data-filter]').forEach((b) => {
   b.onclick = () => { state.filterPreset = b.dataset.filter; applyVideoFilters(); if (state.persistSettings) saveState(); };
 });
@@ -547,11 +791,10 @@ $('rngSat').oninput = (e) => { state.saturation = Number(e.target.value); applyV
 $('btnFilterSaveMode').onclick = () => { state.persistSettings = !state.persistSettings; saveState(); applyAppearance(); };
 $('btnFilterReset').onclick = () => { state.filterPreset = 'normal'; state.brightness = 1; state.contrast = 1; state.saturation = 1; applyVideoFilters(); if (state.persistSettings) saveState(); };
 
-// Subtitles
 $('btnLoadSub').onclick = async () => {
   const sub = await window.aliAPI.openSubtitleDialog();
   if (sub) {
-    parsedSubtitles = parseSubtitleText(sub.content);
+    parsedSubtitles = parseSubtitleText(sub.content, sub.ext);
     subDelaySec = 0;
     $('lblSubDelay').textContent = '0.0s';
     showToast(`${sub.name} loaded`);
@@ -560,7 +803,6 @@ $('btnLoadSub').onclick = async () => {
 $('btnSubDelayMinus').onclick = () => { subDelaySec -= 0.5; $('lblSubDelay').textContent = `${subDelaySec.toFixed(1)}s`; };
 $('btnSubDelayPlus').onclick = () => { subDelaySec += 0.5; $('lblSubDelay').textContent = `${subDelaySec.toFixed(1)}s`; };
 
-// Screenshot
 $('btnScreenshot').onclick = async () => {
   if (!videoEl.videoWidth) return;
   const canvas = document.createElement('canvas');
@@ -571,9 +813,8 @@ $('btnScreenshot').onclick = async () => {
   showToast(state.lang === 'fa' ? `ذخیره شد: ${out}` : `Saved: ${out}`);
 };
 
-// Keyboard shortcuts
 document.addEventListener('keydown', (e) => {
-  if ($('playerView').classList.contains('hidden') || !$('modalBackdrop').classList.contains('hidden')) return;
+  if ($('playerView').classList.contains('hidden') || !$('modalBackdrop').classList.contains('hidden') || isPlayerLocked) return;
   switch (e.key.toLowerCase()) {
     case ' ':
     case 'k': e.preventDefault(); $('btnPlayPause').click(); break;
@@ -592,6 +833,18 @@ document.addEventListener('keydown', (e) => {
     case 'escape': $('btnBackPlayer').click(); break;
   }
 });
+
+// Check Crash Recovery on Startup
+(async () => {
+  const report = await window.aliAPI.getCrashReport();
+  if (report) {
+    openInfoModal(
+      state.lang === 'fa' ? 'بازیابی پس از خطا' : 'Crash Recovery',
+      `<pre class="ltr" style="white-space:pre-wrap;font-size:11px;">${report}</pre>`
+    );
+    await window.aliAPI.clearCrashReport();
+  }
+})();
 
 applyAppearance();
 renderLibrary();
