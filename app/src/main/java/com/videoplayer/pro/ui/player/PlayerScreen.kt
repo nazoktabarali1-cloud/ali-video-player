@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -191,7 +192,6 @@ fun PlayerScreen(
     var isLandscape by remember { mutableStateOf(false) }
     var errorText by remember { mutableStateOf<String?>(null) }
 
-    // Video transform & visual filters
     var videoRotation by remember { mutableFloatStateOf(0f) }
     var videoScale by remember { mutableFloatStateOf(1f) }
     var showFilterDialog by remember { mutableStateOf(false) }
@@ -200,7 +200,6 @@ fun PlayerScreen(
     var saturationValue by remember { mutableFloatStateOf(1f) }
     var brightnessOffset by remember { mutableFloatStateOf(0f) }
 
-    // A-B Repeat states
     var pointAMs by remember(video.uri) { mutableStateOf<Long?>(null) }
     var pointBMs by remember(video.uri) { mutableStateOf<Long?>(null) }
 
@@ -220,7 +219,6 @@ fun PlayerScreen(
         AspectRatioFrameLayout.RESIZE_MODE_FILL to (if (isFa) "کشیدن" else "Fill")
     )
 
-    // Subtitle & Multi-Audio Track states
     var externalSubtitleUri by remember(video.uri) { mutableStateOf<Uri?>(null) }
     var subtitlesEnabled by remember { mutableStateOf(true) }
     var subtitleSizeSp by remember { mutableFloatStateOf(PlaybackPrefs.getSubtitleSize(context)) }
@@ -229,7 +227,6 @@ fun PlayerScreen(
     var showAudioTrackMenu by remember { mutableStateOf(false) }
     var currentTracks by remember { mutableStateOf(Tracks.EMPTY) }
 
-    // Equalizer states
     var showEqualizerDialog by remember { mutableStateOf(false) }
     var eqEnabled by remember { mutableStateOf(false) }
     var eqBandsCount by remember { mutableIntStateOf(0) }
@@ -239,7 +236,6 @@ fun PlayerScreen(
     val eqBandFreqs = remember { mutableStateListOf<String>() }
     var equalizerInstance by remember { mutableStateOf<Equalizer?>(null) }
 
-    // Gesture HUD feedback
     var gestureHudText by remember { mutableStateOf<String?>(null) }
     var gestureHudKind by remember { mutableStateOf("seek") }
     var dragStartPosMs by remember { mutableLongStateOf(0L) }
@@ -307,7 +303,6 @@ fun PlayerScreen(
         }
     }
 
-    // Load album art for audio files
     LaunchedEffect(video.uri, video.isAudio) {
         albumArt = if (video.isAudio) {
             ThumbnailLoader.loadThumbnail(
@@ -325,16 +320,13 @@ fun PlayerScreen(
         runCatching { focusRequester.requestFocus() }
     }
 
-    // Connect directly to PlaybackService MediaSession
     DisposableEffect(Unit) {
         activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
         val future = MediaController.Builder(context, token).buildAsync()
         future.addListener(
             {
-                runCatching {
-                    controller = future.get()
-                }
+                runCatching { controller = future.get() }
             },
             ContextCompat.getMainExecutor(context)
         )
@@ -360,7 +352,6 @@ fun PlayerScreen(
         }
     }
 
-    // Load media & apply real shifted subtitle file when video/subtitle/delay changes
     LaunchedEffect(controller, video.uri, externalSubtitleUri, subtitleDelayMs) {
         val player = controller ?: return@LaunchedEffect
         val isReloadingSameVideo = player.currentMediaItem?.localConfiguration?.uri == video.uri
@@ -409,7 +400,6 @@ fun PlayerScreen(
         player.playWhenReady = wasPlaying
     }
 
-    // Listen to MediaController playback events
     DisposableEffect(controller) {
         val player = controller ?: return@DisposableEffect onDispose {}
         val listener = object : Player.Listener {
@@ -463,7 +453,6 @@ fun PlayerScreen(
         }
     }
 
-    // Periodic progress, A-B repeat loop & resume save
     LaunchedEffect(controller, isPlaying, isSeeking, pointAMs, pointBMs) {
         val player = controller ?: return@LaunchedEffect
         var tick = 0
@@ -849,12 +838,13 @@ fun PlayerScreen(
                     .background(
                         Brush.verticalGradient(
                             colors = listOf(
-                                Color.Black.copy(alpha = 0.74f),
+                                Color.Black.copy(alpha = 0.78f),
                                 Color.Transparent,
-                                Color.Black.copy(alpha = 0.84f)
+                                Color.Black.copy(alpha = 0.86f)
                             )
                         )
                     )
+                    .systemBarsPadding()
             ) {
                 if (isLocked) {
                     IconButton(
@@ -872,7 +862,7 @@ fun PlayerScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .align(Alignment.TopCenter)
-                            .padding(horizontal = 4.dp, vertical = 10.dp),
+                            .padding(horizontal = 4.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         IconButton(onClick = onBack) {
@@ -887,7 +877,6 @@ fun PlayerScreen(
                             modifier = Modifier.weight(1f)
                         )
 
-                        // Background play toggle
                         IconButton(onClick = {
                             backgroundPlayEnabled = !backgroundPlayEnabled
                             val msg = if (backgroundPlayEnabled) {
@@ -1139,7 +1128,7 @@ fun PlayerScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .align(Alignment.BottomCenter)
-                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
                     ) {
                         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                             Row(
