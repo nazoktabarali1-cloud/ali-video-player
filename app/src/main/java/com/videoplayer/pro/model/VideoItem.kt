@@ -10,7 +10,9 @@ data class VideoItem(
     val sizeBytes: Long,
     val dateAddedSec: Long,
     val folderName: String,
-    val isStream: Boolean = false
+    val isStream: Boolean = false,
+    val isAudio: Boolean = false,
+    val artist: String? = null
 )
 
 enum class SortMode {
@@ -22,4 +24,11 @@ enum class SortMode {
 enum class AppLanguage {
     FA,
     EN
+}
+
+enum class HomeTab {
+    VIDEOS,
+    FOLDERS,
+    AUDIO,
+    PRIVATE
 }
