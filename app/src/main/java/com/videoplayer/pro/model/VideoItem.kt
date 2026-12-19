@@ -39,3 +39,11 @@ enum class HomeTab {
     AUDIO,
     PRIVATE
 }
+
+enum class AppAccentTheme {
+    BLUE,
+    EMERALD,
+    VIOLET,
+    AMBER,
+    ROSE
+}
