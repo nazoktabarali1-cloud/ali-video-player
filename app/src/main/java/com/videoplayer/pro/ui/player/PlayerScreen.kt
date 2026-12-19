@@ -144,19 +144,13 @@ import com.videoplayer.pro.data.PlaybackPrefs
 import com.videoplayer.pro.data.SubtitleDelayHelper
 import com.videoplayer.pro.data.ThumbnailLoader
 import com.videoplayer.pro.model.AppLanguage
+import com.videoplayer.pro.model.VideoFilterPreset
 import com.videoplayer.pro.model.VideoItem
 import com.videoplayer.pro.service.PlaybackService
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.abs
-
-private enum class VideoFilterPreset {
-    NORMAL,
-    GRAYSCALE,
-    WARM,
-    COOL
-}
 
 @OptIn(UnstableApi::class)
 @Composable
@@ -176,9 +170,14 @@ fun PlayerScreen(
     val focusRequester = remember { FocusRequester() }
 
     val serviceAudioSessionId by PlaybackService.audioSessionId.collectAsState()
+    var persistSettings by remember { mutableStateOf(PlaybackPrefs.isPersistPlayerSettings(context)) }
 
     var controller by remember { mutableStateOf<MediaController?>(null) }
-    var backgroundPlayEnabled by remember { mutableStateOf(video.isAudio) }
+    var backgroundPlayEnabled by remember {
+        mutableStateOf(
+            if (persistSettings) PlaybackPrefs.isBackgroundPlay(context, video.isAudio) else video.isAudio
+        )
+    }
     var albumArt by remember(video.uri) { mutableStateOf<Bitmap?>(null) }
 
     var viewSize by remember { mutableStateOf(IntSize.Zero) }
@@ -187,18 +186,31 @@ fun PlayerScreen(
     var isPlaying by remember { mutableStateOf(true) }
     var isBuffering by remember { mutableStateOf(true) }
     var isMuted by remember { mutableStateOf(false) }
-    var isLooping by remember { mutableStateOf(false) }
-    var isShuffle by remember { mutableStateOf(false) }
+    var isLooping by remember {
+        mutableStateOf(if (persistSettings) PlaybackPrefs.isLoopEnabled(context) else false)
+    }
+    var isShuffle by remember {
+        mutableStateOf(if (persistSettings) PlaybackPrefs.isShuffleEnabled(context) else false)
+    }
     var isLandscape by remember { mutableStateOf(false) }
     var errorText by remember { mutableStateOf<String?>(null) }
 
+    // Video transform & visual filters (loaded from prefs if persist is enabled)
     var videoRotation by remember { mutableFloatStateOf(0f) }
     var videoScale by remember { mutableFloatStateOf(1f) }
     var showFilterDialog by remember { mutableStateOf(false) }
-    var filterPreset by remember { mutableStateOf(VideoFilterPreset.NORMAL) }
-    var contrastValue by remember { mutableFloatStateOf(1f) }
-    var saturationValue by remember { mutableFloatStateOf(1f) }
-    var brightnessOffset by remember { mutableFloatStateOf(0f) }
+    var filterPreset by remember {
+        mutableStateOf(if (persistSettings) PlaybackPrefs.getFilterPreset(context) else VideoFilterPreset.NORMAL)
+    }
+    var contrastValue by remember {
+        mutableFloatStateOf(if (persistSettings) PlaybackPrefs.getContrast(context) else 1f)
+    }
+    var saturationValue by remember {
+        mutableFloatStateOf(if (persistSettings) PlaybackPrefs.getSaturation(context) else 1f)
+    }
+    var brightnessOffset by remember {
+        mutableFloatStateOf(if (persistSettings) PlaybackPrefs.getBrightnessOffset(context) else 0f)
+    }
 
     var pointAMs by remember(video.uri) { mutableStateOf<Long?>(null) }
     var pointBMs by remember(video.uri) { mutableStateOf<Long?>(null) }
@@ -208,16 +220,22 @@ fun PlayerScreen(
     var isSeeking by remember { mutableStateOf(false) }
     var sliderPos by remember { mutableFloatStateOf(0f) }
 
-    var speed by remember { mutableFloatStateOf(1f) }
+    var speed by remember {
+        mutableFloatStateOf(if (persistSettings) PlaybackPrefs.getPlaybackSpeed(context) else 1f)
+    }
     var showSpeedMenu by remember { mutableStateOf(false) }
     val speeds = listOf(0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
 
-    var resizeModeIndex by remember { mutableIntStateOf(0) }
     val resizeModes = listOf(
         AspectRatioFrameLayout.RESIZE_MODE_FIT to (if (isFa) "تطبیق" else "Fit"),
         AspectRatioFrameLayout.RESIZE_MODE_ZOOM to (if (isFa) "بزرگنمایی" else "Zoom"),
         AspectRatioFrameLayout.RESIZE_MODE_FILL to (if (isFa) "کشیدن" else "Fill")
     )
+    var resizeModeIndex by remember {
+        mutableIntStateOf(
+            if (persistSettings) PlaybackPrefs.getResizeModeIndex(context).coerceIn(0, resizeModes.lastIndex) else 0
+        )
+    }
 
     var externalSubtitleUri by remember(video.uri) { mutableStateOf<Uri?>(null) }
     var subtitlesEnabled by remember { mutableStateOf(true) }
@@ -227,8 +245,11 @@ fun PlayerScreen(
     var showAudioTrackMenu by remember { mutableStateOf(false) }
     var currentTracks by remember { mutableStateOf(Tracks.EMPTY) }
 
+    // Equalizer (loaded from prefs if persist is enabled)
     var showEqualizerDialog by remember { mutableStateOf(false) }
-    var eqEnabled by remember { mutableStateOf(false) }
+    var eqEnabled by remember {
+        mutableStateOf(if (persistSettings) PlaybackPrefs.isEqEnabled(context) else false)
+    }
     var eqBandsCount by remember { mutableIntStateOf(0) }
     var eqMinLevel by remember { mutableIntStateOf(-1500) }
     var eqMaxLevel by remember { mutableIntStateOf(1500) }
@@ -291,10 +312,16 @@ fun PlayerScreen(
             eqMaxLevel = range[1].toInt()
             val count = eq.numberOfBands.toInt()
             eqBandsCount = count
+            val savedLevels = if (persistSettings) PlaybackPrefs.getEqBandLevels(context) else emptyList()
             eqBandLevels.clear()
             eqBandFreqs.clear()
             for (i in 0 until count) {
-                eqBandLevels.add(eq.getBandLevel(i.toShort()).toFloat())
+                val restored = savedLevels.getOrNull(i)?.coerceIn(eqMinLevel.toFloat(), eqMaxLevel.toFloat())
+                val levelValue = restored ?: eq.getBandLevel(i.toShort()).toFloat()
+                eqBandLevels.add(levelValue)
+                if (restored != null) {
+                    runCatching { eq.setBandLevel(i.toShort(), levelValue.toInt().toShort()) }
+                }
                 val hz = eq.getCenterFreq(i.toShort()) / 1000
                 eqBandFreqs.add(if (hz >= 1000) "${hz / 1000}kHz" else "${hz}Hz")
             }
@@ -559,12 +586,14 @@ fun PlayerScreen(
                     Key.R -> {
                         isLooping = !isLooping
                         player.repeatMode = if (isLooping) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+                        if (persistSettings) PlaybackPrefs.saveLoopEnabled(context, isLooping)
                         gestureHudKind = "seek"
                         gestureHudText = if (isLooping) "Loop ON" else "Loop OFF"
                         true
                     }
                     Key.S -> {
                         isShuffle = !isShuffle
+                        if (persistSettings) PlaybackPrefs.saveShuffleEnabled(context, isShuffle)
                         gestureHudKind = "seek"
                         gestureHudText = if (isShuffle) "Shuffle ON" else "Shuffle OFF"
                         true
@@ -879,6 +908,9 @@ fun PlayerScreen(
 
                         IconButton(onClick = {
                             backgroundPlayEnabled = !backgroundPlayEnabled
+                            if (persistSettings) {
+                                PlaybackPrefs.saveBackgroundPlay(context, backgroundPlayEnabled)
+                            }
                             val msg = if (backgroundPlayEnabled) {
                                 if (isFa) "پخش پس‌زمینه فعال شد" else "Background play ON"
                             } else {
@@ -931,7 +963,11 @@ fun PlayerScreen(
                                 Icon(
                                     Icons.Default.Tune,
                                     contentDescription = "Filters",
-                                    tint = if (filterPreset != VideoFilterPreset.NORMAL) MaterialTheme.colorScheme.primary else Color.White
+                                    tint = if (filterPreset != VideoFilterPreset.NORMAL ||
+                                        abs(contrastValue - 1f) > 0.01f ||
+                                        abs(saturationValue - 1f) > 0.01f ||
+                                        abs(brightnessOffset) > 1f
+                                    ) MaterialTheme.colorScheme.primary else Color.White
                                 )
                             }
                         }
@@ -1221,7 +1257,10 @@ fun PlayerScreen(
                                     tint = Color.White
                                 )
                             }
-                            IconButton(onClick = { isShuffle = !isShuffle }) {
+                            IconButton(onClick = {
+                                isShuffle = !isShuffle
+                                if (persistSettings) PlaybackPrefs.saveShuffleEnabled(context, isShuffle)
+                            }) {
                                 Icon(
                                     Icons.Default.Shuffle,
                                     contentDescription = "Shuffle",
@@ -1231,6 +1270,7 @@ fun PlayerScreen(
                             IconButton(onClick = {
                                 isLooping = !isLooping
                                 controller?.repeatMode = if (isLooping) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+                                if (persistSettings) PlaybackPrefs.saveLoopEnabled(context, isLooping)
                             }) {
                                 Icon(
                                     if (isLooping) Icons.Default.RepeatOne else Icons.Default.Repeat,
@@ -1240,7 +1280,11 @@ fun PlayerScreen(
                             }
                             Box {
                                 IconButton(onClick = { showSpeedMenu = true }) {
-                                    Icon(Icons.Default.Speed, contentDescription = "Speed", tint = Color.White)
+                                    Icon(
+                                        Icons.Default.Speed,
+                                        contentDescription = "Speed",
+                                        tint = if (abs(speed - 1f) > 0.01f) MaterialTheme.colorScheme.primary else Color.White
+                                    )
                                 }
                                 DropdownMenu(
                                     expanded = showSpeedMenu,
@@ -1252,6 +1296,7 @@ fun PlayerScreen(
                                             onClick = {
                                                 speed = s
                                                 controller?.setPlaybackSpeed(s)
+                                                if (persistSettings) PlaybackPrefs.savePlaybackSpeed(context, s)
                                                 showSpeedMenu = false
                                             }
                                         )
@@ -1283,8 +1328,13 @@ fun PlayerScreen(
                                 }
                                 IconButton(onClick = {
                                     resizeModeIndex = (resizeModeIndex + 1) % resizeModes.size
+                                    if (persistSettings) PlaybackPrefs.saveResizeModeIndex(context, resizeModeIndex)
                                 }) {
-                                    Icon(Icons.Default.AspectRatio, contentDescription = "Aspect Ratio", tint = Color.White)
+                                    Icon(
+                                        Icons.Default.AspectRatio,
+                                        contentDescription = "Aspect Ratio",
+                                        tint = if (resizeModeIndex != 0) MaterialTheme.colorScheme.primary else Color.White
+                                    )
                                 }
                                 IconButton(onClick = {
                                     isLandscape = !isLandscape
@@ -1321,7 +1371,12 @@ fun PlayerScreen(
                         VideoFilterPreset.entries.forEach { preset ->
                             FilterChip(
                                 selected = filterPreset == preset,
-                                onClick = { filterPreset = preset },
+                                onClick = {
+                                    filterPreset = preset
+                                    if (persistSettings) {
+                                        PlaybackPrefs.saveVideoFilters(context, preset, contrastValue, saturationValue, brightnessOffset)
+                                    }
+                                },
                                 label = {
                                     Text(
                                         when (preset) {
@@ -1338,25 +1393,68 @@ fun PlayerScreen(
                     Text("${if (isFa) "روشنایی" else "Brightness"}: ${brightnessOffset.toInt()}")
                     Slider(
                         value = brightnessOffset,
-                        onValueChange = { brightnessOffset = it },
+                        onValueChange = {
+                            brightnessOffset = it
+                            if (persistSettings) {
+                                PlaybackPrefs.saveVideoFilters(context, filterPreset, contrastValue, saturationValue, it)
+                            }
+                        },
                         valueRange = -80f..80f
                     )
                     Text("${if (isFa) "کنتراست" else "Contrast"}: ${"%.2f".format(contrastValue)}")
                     Slider(
                         value = contrastValue,
-                        onValueChange = { contrastValue = it },
+                        onValueChange = {
+                            contrastValue = it
+                            if (persistSettings) {
+                                PlaybackPrefs.saveVideoFilters(context, filterPreset, it, saturationValue, brightnessOffset)
+                            }
+                        },
                         valueRange = 0.5f..2.0f
                     )
                     Text("${if (isFa) "اشباع رنگ" else "Saturation"}: ${"%.2f".format(saturationValue)}")
                     Slider(
                         value = saturationValue,
-                        onValueChange = { saturationValue = it },
+                        onValueChange = {
+                            saturationValue = it
+                            if (persistSettings) {
+                                PlaybackPrefs.saveVideoFilters(context, filterPreset, contrastValue, it, brightnessOffset)
+                            }
+                        },
                         valueRange = 0f..2.0f
                     )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = persistSettings,
+                            onClick = {
+                                persistSettings = true
+                                PlaybackPrefs.setPersistPlayerSettings(context, true)
+                                PlaybackPrefs.saveVideoFilters(context, filterPreset, contrastValue, saturationValue, brightnessOffset)
+                            },
+                            label = { Text(if (isFa) "همیشه ذخیره شود" else "Always Save") }
+                        )
+                        FilterChip(
+                            selected = !persistSettings,
+                            onClick = {
+                                persistSettings = false
+                                PlaybackPrefs.setPersistPlayerSettings(context, false)
+                            },
+                            label = { Text(if (isFa) "فقط این بار" else "Once") }
+                        )
+                    }
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showFilterDialog = false }) {
+                TextButton(onClick = {
+                    if (persistSettings) {
+                        PlaybackPrefs.saveVideoFilters(context, filterPreset, contrastValue, saturationValue, brightnessOffset)
+                    }
+                    showFilterDialog = false
+                }) {
                     Text(if (isFa) "تایید" else "Done")
                 }
             },
@@ -1366,6 +1464,9 @@ fun PlayerScreen(
                     contrastValue = 1f
                     saturationValue = 1f
                     brightnessOffset = 0f
+                    if (persistSettings) {
+                        PlaybackPrefs.saveVideoFilters(context, filterPreset, contrastValue, saturationValue, brightnessOffset)
+                    }
                 }) {
                     Text(if (isFa) "بازنشانی" else "Reset")
                 }
@@ -1388,6 +1489,9 @@ fun PlayerScreen(
                         onCheckedChange = { enabled ->
                             eqEnabled = enabled
                             runCatching { equalizerInstance?.enabled = enabled }
+                            if (persistSettings) {
+                                PlaybackPrefs.saveEqualizerSettings(context, eqEnabled, eqBandLevels.toList())
+                            }
                         }
                     )
                 }
@@ -1418,18 +1522,64 @@ fun PlayerScreen(
                                             runCatching {
                                                 equalizerInstance?.setBandLevel(i.toShort(), newVal.toInt().toShort())
                                             }
+                                            if (persistSettings) {
+                                                PlaybackPrefs.saveEqualizerSettings(context, eqEnabled, eqBandLevels.toList())
+                                            }
                                         },
                                         modifier = Modifier.weight(1f)
                                     )
                                 }
                             }
                         }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilterChip(
+                                selected = persistSettings,
+                                onClick = {
+                                    persistSettings = true
+                                    PlaybackPrefs.setPersistPlayerSettings(context, true)
+                                    PlaybackPrefs.saveEqualizerSettings(context, eqEnabled, eqBandLevels.toList())
+                                },
+                                label = { Text(if (isFa) "همیشه ذخیره شود" else "Always Save") }
+                            )
+                            FilterChip(
+                                selected = !persistSettings,
+                                onClick = {
+                                    persistSettings = false
+                                    PlaybackPrefs.setPersistPlayerSettings(context, false)
+                                },
+                                label = { Text(if (isFa) "فقط این بار" else "Once") }
+                            )
+                        }
                     }
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showEqualizerDialog = false }) {
+                TextButton(onClick = {
+                    if (persistSettings) {
+                        PlaybackPrefs.saveEqualizerSettings(context, eqEnabled, eqBandLevels.toList())
+                    }
+                    showEqualizerDialog = false
+                }) {
                     Text(if (isFa) "بستن" else "Close")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    eqEnabled = false
+                    for (i in eqBandLevels.indices) {
+                        eqBandLevels[i] = 0f
+                        runCatching { equalizerInstance?.setBandLevel(i.toShort(), 0.toShort()) }
+                    }
+                    runCatching { equalizerInstance?.enabled = false }
+                    if (persistSettings) {
+                        PlaybackPrefs.saveEqualizerSettings(context, false, eqBandLevels.toList())
+                    }
+                }) {
+                    Text(if (isFa) "بازنشانی" else "Reset")
                 }
             }
         )
