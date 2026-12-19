@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl" data-theme="dark" data-accent="blue">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ali Player</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Custom Frameless Titlebar -->
+  <header class="titlebar">
+    <div class="titlebar-brand">
+      <div class="brand-logo">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
+          <path d="M8 5v14l11-7z"/>
+        </svg>
+      </div>
+      <span class="brand-name">Ali Player</span>
+      <span class="brand-badge ltr">Windows</span>
+    </div>
+    <div class="titlebar-controls ltr">
+      <button id="btnMinimize" class="win-btn" title="Minimize">─</button>
+      <button id="btnMaximize" class="win-btn" title="Maximize">□</button>
+      <button id="btnClose" class="win-btn win-close" title="Close">✕</button>
+    </div>
+  </header>
+
+  <div class="app-shell">
+    <!-- Sidebar -->
+    <aside class="sidebar glass">
+      <nav class="nav-list">
+        <button class="nav-item active" data-view="videos">
+          <span class="nav-icon">🎬</span>
+          <span data-i18n="videos">ویدیوها</span>
+        </button>
+        <button class="nav-item" data-view="audio">
+          <span class="nav-icon">🎵</span>
+          <span data-i18n="audio">موسیقی</span>
+        </button>
+        <button class="nav-item" data-view="playlists">
+          <span class="nav-icon">📑</span>
+          <span data-i18n="playlists">لیست‌های پخش</span>
+        </button>
+        <button class="nav-item" data-view="settings">
+          <span class="nav-icon">⚙️</span>
+          <span data-i18n="settings">تنظیمات</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-actions">
+        <button id="btnOpenFile" class="btn-primary full">
+          <span>＋</span> <span data-i18n="openFile">باز کردن فایل</span>
+        </button>
+        <button id="btnOpenFolder" class="btn-ghost full">
+          <span>📁</span> <span data-i18n="openFolder">افزودن پوشه</span>
+        </button>
+        <button id="btnOpenStream" class="btn-ghost full">
+          <span>🔗</span> <span data-i18n="openStream">پخش لینک استریم</span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Main Area -->
+    <main class="main-area">
+      <!-- Library / Playlists View -->
+      <section id="libraryView" class="view active">
+        <div class="toolbar glass">
+          <input id="searchInput" type="text" class="search-box" placeholder="جستجو در فایل‌ها..." />
+          <select id="sortSelect" class="select-box">
+            <option value="date" data-i18n="sortNewest">جدیدترین</option>
+            <option value="name" data-i18n="sortName">بر اساس نام</option>
+            <option value="size" data-i18n="sortSize">بیشترین حجم</option>
+          </select>
+          <button id="btnCreatePlaylist" class="btn-ghost hidden" data-i18n="newPlaylist">＋ لیست جدید</button>
+        </div>
+
+        <div id="dropZone" class="media-grid"></div>
+      </section>
+
+      <!-- Settings View -->
+      <section id="settingsView" class="view">
+        <div class="settings-card glass">
+          <h2 data-i18n="settingsTitle">تنظیمات Ali Player</h2>
+
+          <div class="setting-row">
+            <div>
+              <div class="setting-label" data-i18n="language">زبان برنامه</div>
+              <div class="setting-desc" data-i18n="languageDesc">تغییر جهت صفحه بین فارسی (RTL) و انگلیسی (LTR)</div>
+            </div>
+            <div class="chip-group">
+              <button class="chip" data-lang="fa">فارسی (RTL)</button>
+              <button class="chip" data-lang="en">English (LTR)</button>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div>
+              <div class="setting-label" data-i18n="theme">تم ظاهری</div>
+            </div>
+            <div class="chip-group">
+              <button class="chip" data-theme-val="dark" data-i18n="dark">تاریک</button>
+              <button class="chip" data-theme-val="light" data-i18n="light">روشن</button>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div>
+              <div class="setting-label" data-i18n="accent">رنگ اصلی</div>
+            </div>
+            <div class="accent-dots">
+              <button class="dot" data-accent-val="blue" style="background:#5b8cff"></button>
+              <button class="dot" data-accent-val="emerald" style="background:#10b981"></button>
+              <button class="dot" data-accent-val="violet" style="background:#8b5cf6"></button>
+              <button class="dot" data-accent-val="amber" style="background:#f59e0b"></button>
+              <button class="dot" data-accent-val="rose" style="background:#f43f5e"></button>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div>
+              <div class="setting-label" data-i18n="persist">حفظ دائمی تنظیمات پخش</div>
+              <div class="setting-desc" data-i18n="persistDesc">اکولایزر، فیلتر تصویر، سرعت و نسبت تصویر ذخیره شوند</div>
+            </div>
+            <input id="chkPersist" type="checkbox" class="toggle" />
+          </div>
+
+          <div class="setting-row">
+            <div>
+              <div class="setting-label" data-i18n="subtitleSize">اندازه پیش‌فرض زیرنویس</div>
+            </div>
+            <div class="range-inline ltr">
+              <input id="rngSubSize" type="range" min="14" max="42" value="22" />
+              <span id="lblSubSize">22px</span>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <button id="btnResetSettings" class="btn-danger" data-i18n="resetAll">بازنشانی تنظیمات ذخیره شده پخش</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Player Overlay View -->
+      <section id="playerView" class="player-overlay hidden">
+        <div class="video-stage" id="videoStage">
+          <video id="videoEl" playsinline></video>
+          <div id="audioArtStage" class="audio-stage hidden">
+            <div class="audio-disc">🎵</div>
+            <div id="audioTitleDisplay" class="audio-title"></div>
+          </div>
+          <div id="subtitleOverlay" class="subtitle-overlay"></div>
+          <div id="hudBadge" class="hud-badge ltr hidden"></div>
+        </div>
+
+        <!-- Top Player Bar -->
+        <div class="player-top glass-dark">
+          <button id="btnBackPlayer" class="icon-btn" title="Back">←</button>
+          <div id="playerTitle" class="player-title"></div>
+          <button id="btnSubMenu" class="icon-btn" title="Subtitles">CC</button>
+          <button id="btnEqMenu" class="icon-btn" title="Equalizer">EQ</button>
+          <button id="btnFilterMenu" class="icon-btn" title="Filters">◐</button>
+          <button id="btnScreenshot" class="icon-btn" title="Screenshot">📷</button>
+        </div>
+
+        <!-- Bottom Player Bar -->
+        <div class="player-bottom glass-dark">
+          <div class="quick-strip ltr">
+            <button id="btnFrameBack" class="mini-btn">-1F</button>
+            <button id="btnFrameFwd" class="mini-btn">+1F</button>
+            <button id="btnAB" class="mini-btn">A-B</button>
+          </div>
+
+          <div class="seek-row ltr">
+            <span id="lblCurrent" class="time-text">00:00</span>
+            <input id="seekSlider" type="range" min="0" max="1000" value="0" class="seek-slider" />
+            <span id="lblDuration" class="time-text">00:00</span>
+          </div>
+
+          <div class="controls-row ltr">
+            <div class="ctrl-group">
+              <button id="btnPrev" class="icon-btn" title="Previous">⏮</button>
+              <button id="btnRewind" class="icon-btn" title="-10s">⏪</button>
+              <button id="btnPlayPause" class="play-btn" title="Play/Pause">▶</button>
+              <button id="btnForward" class="icon-btn" title="+10s">⏩</button>
+              <button id="btnNext" class="icon-btn" title="Next">⏭</button>
+            </div>
+            <div class="ctrl-group">
+              <button id="btnMute" class="icon-btn" title="Mute">🔊</button>
+              <input id="volSlider" type="range" min="0" max="1" step="0.02" value="1" class="vol-slider" />
+              <button id="btnShuffle" class="icon-btn" title="Shuffle">🔀</button>
+              <button id="btnLoop" class="icon-btn" title="Loop">🔁</button>
+              <button id="btnSpeed" class="mini-btn">1x</button>
+              <button id="btnRotate" class="icon-btn" title="Rotate">⟳</button>
+              <button id="btnZoom" class="icon-btn" title="Zoom">⊕</button>
+              <button id="btnAspect" class="mini-btn">Fit</button>
+              <button id="btnFullscreen" class="icon-btn" title="Fullscreen">⛶</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Floating Panels: Equalizer, Filters, Subtitles -->
+        <div id="eqPanel" class="floating-panel glass-dark hidden">
+          <div class="panel-head">
+            <span data-i18n="eqTitle">اکولایزر صوتی</span>
+            <input id="chkEqEnabled" type="checkbox" class="toggle" />
+          </div>
+          <div id="eqBandsContainer" class="eq-bands ltr"></div>
+          <div class="panel-foot">
+            <button id="btnEqSaveMode" class="chip active"></button>
+            <button id="btnEqReset" class="mini-btn" data-i18n="reset">بازنشانی</button>
+          </div>
+        </div>
+
+        <div id="filterPanel" class="floating-panel glass-dark hidden">
+          <div class="panel-head">
+            <span data-i18n="filterTitle">فیلتر و تنظیم تصویر</span>
+          </div>
+          <div class="chip-group">
+            <button class="chip" data-filter="normal" data-i18n="normal">عادی</button>
+            <button class="chip" data-filter="bw" data-i18n="bw">سیاه‌وسفید</button>
+            <button class="chip" data-filter="warm" data-i18n="warm">گرم</button>
+            <button class="chip" data-filter="cool" data-i18n="cool">سرد</button>
+          </div>
+          <label class="slider-lbl"><span data-i18n="brightness">روشنایی</span><input id="rngBright" type="range" min="0.4" max="1.8" step="0.05" value="1" /></label>
+          <label class="slider-lbl"><span data-i18n="contrast">کنتراست</span><input id="rngContrast" type="range" min="0.5" max="2" step="0.05" value="1" /></label>
+          <label class="slider-lbl"><span data-i18n="saturation">اشباع رنگ</span><input id="rngSat" type="range" min="0" max="2" step="0.05" value="1" /></label>
+          <div class="panel-foot">
+            <button id="btnFilterSaveMode" class="chip active"></button>
+            <button id="btnFilterReset" class="mini-btn" data-i18n="reset">بازنشانی</button>
+          </div>
+        </div>
+
+        <div id="subPanel" class="floating-panel glass-dark hidden">
+          <div class="panel-head">
+            <span data-i18n="subTitle">زیرنویس</span>
+            <input id="chkSubEnabled" type="checkbox" class="toggle" checked />
+          </div>
+          <button id="btnLoadSub" class="btn-primary full" data-i18n="loadSub">بارگذاری فایل زیرنویس (SRT/VTT)</button>
+          <div class="delay-row ltr">
+            <button id="btnSubDelayMinus" class="mini-btn">-0.5s</button>
+            <span id="lblSubDelay">0.0s</span>
+            <button id="btnSubDelayPlus" class="mini-btn">+0.5s</button>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast" class="toast hidden"></div>
+
+  <!-- Modal for Stream / Playlist -->
+  <div id="modalBackdrop" class="modal-backdrop hidden">
+    <div class="modal-box glass-dark">
+      <h3 id="modalTitle"></h3>
+      <input id="modalInput" type="text" class="search-box ltr" />
+      <div class="modal-actions">
+        <button id="modalCancel" class="btn-ghost" data-i18n="cancel">انصراف</button>
+        <button id="modalConfirm" class="btn-primary" data-i18n="confirm">تایید</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="renderer.js"></script>
+</body>
+</html>
