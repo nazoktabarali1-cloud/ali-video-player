@@ -67,9 +67,9 @@ jobs:
           EXIT_CODE=$?
           if [ $EXIT_CODE -ne 0 ]; then
             echo "========== COMPILER ERRORS =========="
-            grep -E "^(e: |FAILURE:|> |.*error: )" build.log | head -n 60
+            grep -E "^(e: |FAILURE:|.*error: |.*What went wrong:|.*Execution failed)" build.log | head -n 80
             echo "====================================="
-            tail -n 30 build.log
+            tail -n 35 build.log
             exit $EXIT_CODE
           fi
           tail -n 20 build.log
