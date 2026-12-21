@@ -3,6 +3,8 @@ package com.videoplayer.pro.ui.home
 import android.graphics.Bitmap
 import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -23,6 +25,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
@@ -31,8 +34,10 @@ import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Lock
@@ -42,6 +47,7 @@ import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Splitscreen
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -86,12 +92,30 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.videoplayer.pro.data.AudioTagInfo
+import com.videoplayer.pro.data.AudioTagReader
+import com.videoplayer.pro.data.BackupRestoreManager
+import com.videoplayer.pro.data.CacheManager
+import com.videoplayer.pro.data.ContactSheetGenerator
+import com.videoplayer.pro.data.DlnaDevice
+import com.videoplayer.pro.data.DlnaDiscoveryHelper
+import com.videoplayer.pro.data.DuplicateGroup
+import com.videoplayer.pro.data.DuplicateMediaFinder
+import com.videoplayer.pro.data.M3uPlaylistParser
 import com.videoplayer.pro.data.MediaDetails
 import com.videoplayer.pro.data.MediaEditorHelper
+import com.videoplayer.pro.data.NetworkStorage
 import com.videoplayer.pro.data.PlaybackPrefs
 import com.videoplayer.pro.data.PlaylistStorage
+import com.videoplayer.pro.data.PodcastEpisode
+import com.videoplayer.pro.data.PodcastFeedHelper
+import com.videoplayer.pro.data.SmartAutoSkipManager
+import com.videoplayer.pro.data.SmartBatterySaverMonitor
 import com.videoplayer.pro.data.ThumbnailLoader
+import com.videoplayer.pro.data.VideoMergeHelper
 import com.videoplayer.pro.data.VideoRepository
+import com.videoplayer.pro.data.VideoSplitHelper
+import com.videoplayer.pro.data.WatchHistoryStorage
 import com.videoplayer.pro.model.AppAccentTheme
 import com.videoplayer.pro.model.AppLanguage
 import com.videoplayer.pro.model.CustomPlaylist
@@ -122,6 +146,7 @@ fun HomeScreen(
     onRequestPermission: () -> Unit,
     onRefresh: () -> Unit,
     onPickFile: () -> Unit,
+    onOpenDualPlay: () -> Unit,
     onPlayVideo: (VideoItem, List<VideoItem>) -> Unit
 ) {
     val context = LocalContext.current
@@ -134,11 +159,31 @@ fun HomeScreen(
     var searchQuery by remember { mutableStateOf("") }
     var showSortMenu by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
+    var showNetworkDialog by remember { mutableStateOf(false) }
+    var showHistoryDialog by remember { mutableStateOf(false) }
+    var showDuplicateDialog by remember { mutableStateOf(false) }
     var showStreamDialog by remember { mutableStateOf(false) }
     var streamUrl by remember { mutableStateOf("") }
+
+    // Network, Podcast, M3U & DLNA
+    var netName by remember { mutableStateOf("") }
+    var netUrl by remember { mutableStateOf("") }
+    var bookmarks by remember { mutableStateOf(NetworkStorage.loadBookmarks(context)) }
+    var dlnaDevices by remember { mutableStateOf<List<DlnaDevice>>(emptyList()) }
+    var podcastUrl by remember { mutableStateOf("") }
+    var podcastEpisodes by remember { mutableStateOf<List<PodcastEpisode>>(emptyList()) }
+
+    // Cache, Duplicates, Auto-Skip & Backup
+    var cacheUsageText by remember { mutableStateOf("") }
+    var duplicateGroups by remember { mutableStateOf<List<DuplicateGroup>>(emptyList()) }
+    var isScanningDuplicates by remember { mutableStateOf(false) }
+    var skipKeyword by remember { mutableStateOf("") }
+    var skipIntroSec by remember { mutableStateOf("0") }
+    var skipOutroSec by remember { mutableStateOf("0") }
+    var skipRules by remember { mutableStateOf(SmartAutoSkipManager.loadRules(context)) }
+
     var subtitleSizeSp by remember { mutableFloatStateOf(PlaybackPrefs.getSubtitleSize(context)) }
     var persistPlayerSettings by remember { mutableStateOf(PlaybackPrefs.isPersistPlayerSettings(context)) }
-
     var playlists by remember { mutableStateOf(PlaylistStorage.loadPlaylists(context)) }
     var showCreatePlaylistDialog by remember { mutableStateOf(false) }
     var newPlaylistName by remember { mutableStateOf("") }
@@ -150,58 +195,71 @@ fun HomeScreen(
 
     var infoItem by remember { mutableStateOf<VideoItem?>(null) }
     var infoDetails by remember { mutableStateOf<MediaDetails?>(null) }
+    var infoAudioTags by remember { mutableStateOf<AudioTagInfo?>(null) }
 
     var isVaultUnlocked by remember { mutableStateOf(false) }
     var showPinDialog by remember { mutableStateOf(false) }
     var pinInput by remember { mutableStateOf("") }
     var pinError by remember { mutableStateOf<String?>(null) }
 
-    val publicVideos = remember(videos, hiddenUris) {
-        videos.filterNot { hiddenUris.contains(it.uri.toString()) }
-    }
-    val privateVideos = remember(videos, hiddenUris) {
-        videos.filter { hiddenUris.contains(it.uri.toString()) }
-    }
-    val allMediaMap = remember(publicVideos, audios) {
-        (publicVideos + audios).associateBy { it.uri.toString() }
-    }
-    val folderGroups = remember(publicVideos) {
-        publicVideos.groupBy { it.folderName }.toList().sortedBy { it.first.lowercase(Locale.ROOT) }
-    }
-    val activePlaylist = remember(playlists, selectedPlaylistId) {
-        playlists.find { it.id == selectedPlaylistId }
+    val exportBackupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val res = BackupRestoreManager.exportToUri(context, uri)
+                Toast.makeText(context, if (res.isSuccess) (if (isFa) "پشتیبان ذخیره شد" else "Backup exported") else "Export failed", Toast.LENGTH_SHORT).show()
+            }
+        }
     }
 
-    val currentList: List<VideoItem> = remember(
-        activeTab,
-        selectedFolder,
-        activePlaylist,
-        allMediaMap,
-        publicVideos,
-        privateVideos,
-        audios,
-        searchQuery,
-        sortMode
-    ) {
+    val importBackupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val res = BackupRestoreManager.importFromUri(context, uri)
+                if (res.isSuccess) {
+                    bookmarks = NetworkStorage.loadBookmarks(context)
+                    skipRules = SmartAutoSkipManager.loadRules(context)
+                }
+                Toast.makeText(context, if (res.isSuccess) (if (isFa) "پشتیبان بازیابی شد" else "Backup restored") else "Restore failed", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    val importM3uLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            runCatching {
+                val raw = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                val entries = M3uPlaylistParser.parse(raw)
+                entries.forEach { e -> bookmarks = NetworkStorage.addBookmark(context, e.title, e.url) }
+                Toast.makeText(context, if (isFa) "${entries.size} کانال اضافه شد" else "${entries.size} channels imported", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    val exportM3uLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("audio/x-mpegurl")) { uri ->
+        if (uri != null) {
+            runCatching {
+                val m3u = M3uPlaylistParser.exportToM3u(videos)
+                context.contentResolver.openOutputStream(uri)?.use { it.write(m3u.toByteArray(Charsets.UTF_8)) }
+                Toast.makeText(context, if (isFa) "فایل M3U ذخیره شد" else "M3U exported", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    val publicVideos = remember(videos, hiddenUris) { videos.filterNot { hiddenUris.contains(it.uri.toString()) } }
+    val privateVideos = remember(videos, hiddenUris) { videos.filter { hiddenUris.contains(it.uri.toString()) } }
+    val allMediaMap = remember(publicVideos, audios) { (publicVideos + audios).associateBy { it.uri.toString() } }
+    val folderGroups = remember(publicVideos) { publicVideos.groupBy { it.folderName }.toList().sortedBy { it.first.lowercase(Locale.ROOT) } }
+    val activePlaylist = remember(playlists, selectedPlaylistId) { playlists.find { it.id == selectedPlaylistId } }
+
+    val currentList: List<VideoItem> = remember(activeTab, selectedFolder, activePlaylist, allMediaMap, publicVideos, privateVideos, audios, searchQuery, sortMode) {
         val source = when (activeTab) {
             HomeTab.VIDEOS -> publicVideos
-            HomeTab.FOLDERS -> if (selectedFolder != null) {
-                publicVideos.filter { it.folderName == selectedFolder }
-            } else {
-                emptyList()
-            }
+            HomeTab.FOLDERS -> if (selectedFolder != null) publicVideos.filter { it.folderName == selectedFolder } else emptyList()
             HomeTab.PLAYLISTS -> activePlaylist?.itemUris?.mapNotNull { allMediaMap[it] } ?: emptyList()
             HomeTab.AUDIO -> audios
             HomeTab.PRIVATE -> privateVideos
         }
-        val filtered = if (searchQuery.isBlank()) {
-            source
-        } else {
-            source.filter {
-                it.title.contains(searchQuery, ignoreCase = true) ||
-                    it.folderName.contains(searchQuery, ignoreCase = true)
-            }
-        }
+        val filtered = if (searchQuery.isBlank()) source else source.filter { it.title.contains(searchQuery, ignoreCase = true) || it.folderName.contains(searchQuery, ignoreCase = true) }
         when (sortMode) {
             SortMode.DATE_DESC -> filtered.sortedByDescending { it.dateAddedSec }
             SortMode.NAME_ASC -> filtered.sortedBy { it.title.lowercase(Locale.ROOT) }
@@ -211,10 +269,18 @@ fun HomeScreen(
 
     LaunchedEffect(infoItem) {
         val item = infoItem
-        infoDetails = if (item != null) {
-            VideoRepository.extractMetadata(context, item.uri)
+        if (item != null) {
+            infoDetails = VideoRepository.extractMetadata(context, item.uri)
+            infoAudioTags = if (item.isAudio) AudioTagReader.readTags(context, item.uri) else null
         } else {
-            null
+            infoDetails = null
+            infoAudioTags = null
+        }
+    }
+
+    LaunchedEffect(showSettingsDialog) {
+        if (showSettingsDialog) {
+            cacheUsageText = CacheManager.formatBytes(CacheManager.calculateUsage(context).totalBytes)
         }
     }
 
@@ -230,82 +296,39 @@ fun HomeScreen(
                     Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 },
                 navigationIcon = {
-                    if ((activeTab == HomeTab.FOLDERS && selectedFolder != null) ||
-                        (activeTab == HomeTab.PLAYLISTS && activePlaylist != null)
-                    ) {
-                        IconButton(onClick = {
-                            if (activeTab == HomeTab.FOLDERS) selectedFolder = null
-                            if (activeTab == HomeTab.PLAYLISTS) selectedPlaylistId = null
-                        }) {
+                    if ((activeTab == HomeTab.FOLDERS && selectedFolder != null) || (activeTab == HomeTab.PLAYLISTS && activePlaylist != null)) {
+                        IconButton(onClick = { if (activeTab == HomeTab.FOLDERS) selectedFolder = null; if (activeTab == HomeTab.PLAYLISTS) selectedPlaylistId = null }) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                         }
                     }
                 },
                 actions = {
+                    IconButton(onClick = { showHistoryDialog = true }) { Icon(Icons.Default.History, contentDescription = "History") }
+                    IconButton(onClick = onOpenDualPlay) { Icon(Icons.Default.Splitscreen, contentDescription = "Dual Play") }
+                    IconButton(onClick = { showNetworkDialog = true }) { Icon(Icons.Default.Dns, contentDescription = "Network Streams") }
                     Box {
-                        IconButton(onClick = { showSortMenu = true }) {
-                            Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = "Sort")
-                        }
-                        DropdownMenu(
-                            expanded = showSortMenu,
-                            onDismissRequest = { showSortMenu = false }
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text(if (isFa) "جدیدترین" else "Newest") },
-                                onClick = {
-                                    onSortModeChange(SortMode.DATE_DESC)
-                                    showSortMenu = false
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text(if (isFa) "بر اساس نام" else "Name") },
-                                onClick = {
-                                    onSortModeChange(SortMode.NAME_ASC)
-                                    showSortMenu = false
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text(if (isFa) "بیشترین حجم" else "Size") },
-                                onClick = {
-                                    onSortModeChange(SortMode.SIZE_DESC)
-                                    showSortMenu = false
-                                }
-                            )
+                        IconButton(onClick = { showSortMenu = true }) { Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = "Sort") }
+                        DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
+                            DropdownMenuItem(text = { Text(if (isFa) "جدیدترین" else "Newest") }, onClick = { onSortModeChange(SortMode.DATE_DESC); showSortMenu = false })
+                            DropdownMenuItem(text = { Text(if (isFa) "بر اساس نام" else "Name") }, onClick = { onSortModeChange(SortMode.NAME_ASC); showSortMenu = false })
+                            DropdownMenuItem(text = { Text(if (isFa) "بیشترین حجم" else "Size") }, onClick = { onSortModeChange(SortMode.SIZE_DESC); showSortMenu = false })
                         }
                     }
-                    IconButton(onClick = onPickFile) {
-                        Icon(Icons.Default.FolderOpen, contentDescription = "Pick File")
-                    }
-                    IconButton(onClick = { showSettingsDialog = true }) {
-                        Icon(Icons.Default.Settings, contentDescription = "Settings")
-                    }
+                    IconButton(onClick = onPickFile) { Icon(Icons.Default.FolderOpen, contentDescription = "Pick File") }
+                    IconButton(onClick = { showSettingsDialog = true }) { Icon(Icons.Default.Settings, contentDescription = "Settings") }
                 }
             )
         },
         floatingActionButton = {
             if (activeTab == HomeTab.PLAYLISTS && activePlaylist == null) {
-                FloatingActionButton(onClick = {
-                    newPlaylistName = ""
-                    showCreatePlaylistDialog = true
-                }) {
-                    Icon(Icons.Default.Add, contentDescription = "Create Playlist")
-                }
+                FloatingActionButton(onClick = { newPlaylistName = ""; showCreatePlaylistDialog = true }) { Icon(Icons.Default.Add, contentDescription = "Create Playlist") }
             } else {
-                FloatingActionButton(onClick = { showStreamDialog = true }) {
-                    Icon(Icons.Default.Link, contentDescription = "Stream URL")
-                }
+                FloatingActionButton(onClick = { showStreamDialog = true }) { Icon(Icons.Default.Link, contentDescription = "Stream URL") }
             }
         }
     ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-        ) {
-            ScrollableTabRow(
-                selectedTabIndex = activeTab.ordinal,
-                edgePadding = 8.dp
-            ) {
+        Column(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+            ScrollableTabRow(selectedTabIndex = activeTab.ordinal, edgePadding = 8.dp) {
                 val tabs = listOf(
                     HomeTab.VIDEOS to (if (isFa) "ویدیوها" else "Videos"),
                     HomeTab.FOLDERS to (if (isFa) "پوشه‌ها" else "Folders"),
@@ -317,145 +340,65 @@ fun HomeScreen(
                     Tab(
                         selected = activeTab == tab,
                         onClick = {
-                            if (tab == HomeTab.PRIVATE && !isVaultUnlocked) {
-                                pinInput = ""
-                                pinError = null
-                                showPinDialog = true
-                            } else {
-                                activeTab = tab
-                                if (tab != HomeTab.FOLDERS) selectedFolder = null
-                                if (tab != HomeTab.PLAYLISTS) selectedPlaylistId = null
-                            }
+                            if (tab == HomeTab.PRIVATE && !isVaultUnlocked) { pinInput = ""; pinError = null; showPinDialog = true }
+                            else { activeTab = tab; if (tab != HomeTab.FOLDERS) selectedFolder = null; if (tab != HomeTab.PLAYLISTS) selectedPlaylistId = null }
                         },
                         text = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                     )
                 }
             }
 
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 16.dp)
-            ) {
+            Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = {
-                        Text(if (isFa) "جستجو در فایل‌ها یا پوشه‌ها..." else "Search files or folders...")
-                    },
+                    placeholder = { Text(if (isFa) "جستجو در فایل‌ها یا پوشه‌ها..." else "Search files or folders...") },
                     leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 8.dp)
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
                 )
 
                 if (!hasPermission) {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                text = if (isFa) {
-                                    "برای نمایش ویدیوها و موسیقی‌های گوشی، مجوز دسترسی را فعال کنید."
-                                } else {
-                                    "Grant media permission to list videos and audio files."
-                                }
-                            )
+                            Text(if (isFa) "برای نمایش ویدیوها و موسیقی‌ها، مجوز دسترسی را فعال کنید." else "Grant media permission to list videos and audio files.")
                             Spacer(modifier = Modifier.height(12.dp))
-                            Button(onClick = onRequestPermission) {
-                                Text(if (isFa) "دادن مجوز" else "Grant Permission")
-                            }
+                            Button(onClick = onRequestPermission) { Text(if (isFa) "دادن مجوز" else "Grant Permission") }
                             Spacer(modifier = Modifier.height(8.dp))
-                            TextButton(onClick = onPickFile) {
-                                Text(if (isFa) "یا یک فایل انتخاب کنید" else "Or pick a file manually")
-                            }
+                            TextButton(onClick = onPickFile) { Text(if (isFa) "یا یک فایل انتخاب کنید" else "Or pick a file manually") }
                         }
                     }
                 } else if (activeTab == HomeTab.PLAYLISTS && activePlaylist == null) {
                     if (playlists.isEmpty()) {
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center
-                        ) {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(
-                                    if (isFa) "هنوز لیست پخشی نساخته‌اید."
-                                    else "No custom playlists yet."
-                                )
+                                Text(if (isFa) "هنوز لیست پخشی نساخته‌اید." else "No custom playlists yet.")
                                 Spacer(modifier = Modifier.height(10.dp))
-                                Button(onClick = {
-                                    newPlaylistName = ""
-                                    showCreatePlaylistDialog = true
-                                }) {
-                                    Icon(Icons.Default.Add, contentDescription = null)
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(if (isFa) "ایجاد لیست پخش جدید" else "Create Playlist")
-                                }
+                                Button(onClick = { newPlaylistName = ""; showCreatePlaylistDialog = true }) { Icon(Icons.Default.Add, contentDescription = null); Spacer(modifier = Modifier.width(6.dp)); Text(if (isFa) "ایجاد لیست پخش جدید" else "Create Playlist") }
                             }
                         }
                     } else {
-                        val visiblePlaylists = if (searchQuery.isBlank()) {
-                            playlists
-                        } else {
-                            playlists.filter { it.name.contains(searchQuery, ignoreCase = true) }
-                        }
-                        LazyColumn(
-                            contentPadding = PaddingValues(top = 6.dp, bottom = 88.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
+                        val visiblePlaylists = if (searchQuery.isBlank()) playlists else playlists.filter { it.name.contains(searchQuery, ignoreCase = true) }
+                        LazyColumn(contentPadding = PaddingValues(top = 6.dp, bottom = 88.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             items(visiblePlaylists, key = { it.id }) { pl ->
                                 val count = pl.itemUris.count { allMediaMap.containsKey(it) }
-                                PlaylistRowCard(
-                                    playlist = pl,
-                                    itemCount = count,
-                                    isFa = isFa,
-                                    onClick = { selectedPlaylistId = pl.id },
-                                    onDelete = {
-                                        playlists = PlaylistStorage.deletePlaylist(context, pl.id)
-                                    }
-                                )
+                                PlaylistRowCard(pl, count, isFa, { selectedPlaylistId = pl.id }, { playlists = PlaylistStorage.deletePlaylist(context, pl.id) })
                             }
                         }
                     }
                 } else if (activeTab == HomeTab.FOLDERS && selectedFolder == null) {
-                    if (folderGroups.isEmpty()) {
-                        EmptyState(isFa = isFa, onRefresh = onRefresh, onPickFile = onPickFile)
-                    } else {
-                        LazyColumn(
-                            contentPadding = PaddingValues(top = 6.dp, bottom = 88.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
+                    if (folderGroups.isEmpty()) EmptyState(isFa, onRefresh, onPickFile)
+                    else {
+                        LazyColumn(contentPadding = PaddingValues(top = 6.dp, bottom = 88.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             items(folderGroups, key = { it.first }) { (folderName, list) ->
-                                Card(
-                                    shape = RoundedCornerShape(14.dp),
-                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { selectedFolder = folderName }
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(14.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Folder,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(40.dp)
-                                        )
+                                Card(shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), modifier = Modifier.fillMaxWidth().clickable { selectedFolder = folderName }) {
+                                    Row(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(Icons.Default.Folder, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(40.dp))
                                         Spacer(modifier = Modifier.width(12.dp))
                                         Column {
                                             Text(folderName, style = MaterialTheme.typography.titleSmall)
-                                            Text(
-                                                text = if (isFa) "${list.size} ویدیو" else "${list.size} videos",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
-                                            )
+                                            Text(if (isFa) "${list.size} ویدیو" else "${list.size} videos", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
                                         }
                                     }
                                 }
@@ -463,24 +406,10 @@ fun HomeScreen(
                         }
                     }
                 } else if (currentList.isEmpty()) {
-                    if (activeTab == HomeTab.PLAYLISTS && activePlaylist != null) {
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                if (isFa) "این لیست پخش خالی است. از تب ویدیوها یا موسیقی با دکمه + فایل اضافه کنید."
-                                else "This playlist is empty. Tap + on any video or audio to add it."
-                            )
-                        }
-                    } else {
-                        EmptyState(isFa = isFa, onRefresh = onRefresh, onPickFile = onPickFile)
-                    }
+                    if (activeTab == HomeTab.PLAYLISTS && activePlaylist != null) Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(if (isFa) "این لیست پخش خالی است." else "This playlist is empty.") }
+                    else EmptyState(isFa, onRefresh, onPickFile)
                 } else {
-                    LazyColumn(
-                        contentPadding = PaddingValues(top = 6.dp, bottom = 88.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
+                    LazyColumn(contentPadding = PaddingValues(top = 6.dp, bottom = 88.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         items(currentList, key = { it.id }) { item ->
                             MediaRowCard(
                                 item = item,
@@ -488,20 +417,9 @@ fun HomeScreen(
                                 showHideAction = !item.isAudio && activeTab != HomeTab.PLAYLISTS,
                                 inPlaylistView = activeTab == HomeTab.PLAYLISTS && activePlaylist != null,
                                 onClick = { onPlayVideo(item, currentList) },
-                                onEditClick = {
-                                    editorItem = item
-                                    trimRange = 0f..1f
-                                },
+                                onEditClick = { editorItem = item; trimRange = 0f..1f },
                                 onAddToPlaylistClick = { itemToAddToPlaylist = item },
-                                onRemoveFromPlaylistClick = {
-                                    activePlaylist?.let { pl ->
-                                        playlists = PlaylistStorage.removeItemFromPlaylist(
-                                            context = context,
-                                            playlistId = pl.id,
-                                            itemUri = item.uri.toString()
-                                        )
-                                    }
-                                },
+                                onRemoveFromPlaylistClick = { activePlaylist?.let { pl -> playlists = PlaylistStorage.removeItemFromPlaylist(context, pl.id, item.uri.toString()) } },
                                 onInfoClick = { infoItem = item },
                                 onHideClick = { onToggleHideVideo(item) }
                             )
@@ -512,140 +430,195 @@ fun HomeScreen(
         }
     }
 
+    if (showHistoryDialog) {
+        val history = remember(showHistoryDialog) { WatchHistoryStorage.loadHistory(context) }
+        val totalMin = remember(showHistoryDialog) { WatchHistoryStorage.getTotalWatchMinutes(context) }
+        AlertDialog(
+            onDismissRequest = { showHistoryDialog = false },
+            title = { Text(if (isFa) "تاریخچه و آمار تماشا ($totalMin دقیقه)" else "History ($totalMin min)") },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (history.isEmpty()) Text(if (isFa) "تاریخچه خالی است." else "No watch history yet.")
+                    history.take(30).forEach { entry ->
+                        Card(modifier = Modifier.fillMaxWidth().clickable {
+                            val item = allMediaMap[entry.uriString] ?: VideoItem(System.currentTimeMillis(), entry.title, Uri.parse(entry.uriString), entry.durationMs, 0L, 0L, "History", isAudio = entry.isAudio)
+                            showHistoryDialog = false
+                            onPlayVideo(item, listOf(item))
+                        }) {
+                            Column(modifier = Modifier.padding(10.dp)) {
+                                Text(entry.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                    Text("${formatDuration(entry.lastPositionMs)} / ${formatDuration(entry.durationMs)} • x${entry.playCount}", style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showHistoryDialog = false }) { Text(if (isFa) "بستن" else "Close") } },
+            dismissButton = { TextButton(onClick = { WatchHistoryStorage.clearAll(context); showHistoryDialog = false }) { Text(if (isFa) "پاک کردن" else "Clear") } }
+        )
+    }
+
+    if (showNetworkDialog) {
+        AlertDialog(
+            onDismissRequest = { showNetworkDialog = false },
+            title = { Text(if (isFa) "شبکه، IPTV، DLNA و پادکست" else "Network, IPTV, DLNA & Podcasts") },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedButton(onClick = { importM3uLauncher.launch(arrayOf("*/*")) }) { Text("Import M3U") }
+                        OutlinedButton(onClick = { exportM3uLauncher.launch("ali_player.m3u") }) { Text("Export M3U") }
+                    }
+                    OutlinedButton(onClick = {
+                        scope.launch {
+                            dlnaDevices = DlnaDiscoveryHelper.discoverDevices()
+                            Toast.makeText(context, "${dlnaDevices.size} DLNA devices found", Toast.LENGTH_SHORT).show()
+                        }
+                    }, modifier = Modifier.fillMaxWidth()) { Text(if (isFa) "جستجوی دستگاه‌های DLNA در وای‌فای" else "Scan DLNA Devices") }
+                    dlnaDevices.forEach { d ->
+                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                            Text("${d.host} • ${d.server}", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+
+                    OutlinedTextField(value = podcastUrl, onValueChange = { podcastUrl = it }, placeholder = { Text("Podcast RSS URL") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedButton(onClick = {
+                        if (podcastUrl.isNotBlank()) {
+                            scope.launch {
+                                val res = PodcastFeedHelper.fetchEpisodes(podcastUrl)
+                                res.fold(onSuccess = { podcastEpisodes = it }, onFailure = { Toast.makeText(context, it.localizedMessage ?: "RSS error", Toast.LENGTH_SHORT).show() })
+                            }
+                        }
+                    }, modifier = Modifier.fillMaxWidth()) { Text(if (isFa) "بارگذاری اپیزودهای پادکست" else "Load Podcast RSS") }
+                    podcastEpisodes.take(6).forEach { ep ->
+                        Card(modifier = Modifier.fillMaxWidth().clickable {
+                            val item = VideoItem(System.currentTimeMillis(), ep.title, Uri.parse(ep.audioUrl), 0L, 0L, 0L, "Podcast", isStream = true, isAudio = true)
+                            showNetworkDialog = false
+                            onPlayVideo(item, listOf(item))
+                        }) { Text(ep.title, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(8.dp), style = MaterialTheme.typography.bodySmall) }
+                    }
+
+                    OutlinedTextField(value = netName, onValueChange = { netName = it }, placeholder = { Text(if (isFa) "نام سرور یا کانال" else "Server/channel name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        OutlinedTextField(value = netUrl, onValueChange = { netUrl = it }, placeholder = { Text("rtsp://... or http://.../stream.m3u8") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    }
+                    Button(onClick = { if (netUrl.isNotBlank()) { bookmarks = NetworkStorage.addBookmark(context, netName, netUrl); netName = ""; netUrl = "" } }, modifier = Modifier.fillMaxWidth()) { Text(if (isFa) "ذخیره آدرس" else "Save Bookmark") }
+                    bookmarks.forEach { bm ->
+                        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant), modifier = Modifier.fillMaxWidth().clickable {
+                            val item = VideoItem(System.currentTimeMillis(), bm.name, Uri.parse(bm.url), 0L, 0L, System.currentTimeMillis() / 1000L, "Network", isStream = true)
+                            showNetworkDialog = false
+                            onPlayVideo(item, listOf(item))
+                        }) {
+                            Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(bm.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) { Text(bm.url, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                }
+                                IconButton(onClick = { bookmarks = NetworkStorage.deleteBookmark(context, bm.id) }) { Icon(Icons.Default.Delete, contentDescription = "Delete", tint = MaterialTheme.colorScheme.error) }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showNetworkDialog = false }) { Text(if (isFa) "بستن" else "Close") } }
+        )
+    }
+
+    if (showDuplicateDialog) {
+        AlertDialog(
+            onDismissRequest = { showDuplicateDialog = false },
+            title = { Text(if (isFa) "فایل‌های تکراری" else "Duplicate Files") },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (isScanningDuplicates) CircularProgressIndicator()
+                    else if (duplicateGroups.isEmpty()) Text(if (isFa) "فایل تکراری پیدا نشد." else "No duplicates found.")
+                    else duplicateGroups.forEach { g ->
+                        Card(modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.padding(10.dp)) {
+                                Text("${g.items.size} copies • Wasted: ${formatSize(g.wastedBytes)}", style = MaterialTheme.typography.labelLarge)
+                                g.items.forEach { Text("• ${it.title}", style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showDuplicateDialog = false }) { Text(if (isFa) "بستن" else "Close") } }
+        )
+    }
+
     if (showSettingsDialog) {
+        val batteryAdvice = remember(showSettingsDialog) { SmartBatterySaverMonitor.inspect(context) }
         AlertDialog(
             onDismissRequest = { showSettingsDialog = false },
             title = { Text(if (isFa) "تنظیمات" else "Settings") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(if (isFa) "زبان برنامه" else "Language", style = MaterialTheme.typography.labelLarge)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = language == AppLanguage.FA,
-                            onClick = { onLanguageChange(AppLanguage.FA) },
-                            label = { Text("فارسی (RTL)") }
-                        )
-                        FilterChip(
-                            selected = language == AppLanguage.EN,
-                            onClick = { onLanguageChange(AppLanguage.EN) },
-                            label = { Text("English (LTR)") }
-                        )
+                        FilterChip(selected = language == AppLanguage.FA, onClick = { onLanguageChange(AppLanguage.FA) }, label = { Text("فارسی (RTL)") })
+                        FilterChip(selected = language == AppLanguage.EN, onClick = { onLanguageChange(AppLanguage.EN) }, label = { Text("English (LTR)") })
                     }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text(if (isFa) "تم تاریک" else "Dark Theme")
-                        Switch(
-                            checked = darkTheme,
-                            onCheckedChange = { onDarkThemeChange(it) }
-                        )
+                        Switch(checked = darkTheme, onCheckedChange = { onDarkThemeChange(it) })
                     }
-
-                    Text(if (isFa) "رنگ اصلی" else "Accent Color", style = MaterialTheme.typography.labelLarge)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
+                    Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         AppAccentTheme.entries.forEach { t ->
-                            FilterChip(
-                                selected = accentTheme == t,
-                                onClick = { onAccentThemeChange(t) },
-                                label = {
-                                    Text(
-                                        when (t) {
-                                            AppAccentTheme.BLUE -> if (isFa) "آبی" else "Blue"
-                                            AppAccentTheme.EMERALD -> if (isFa) "زمردی" else "Emerald"
-                                            AppAccentTheme.VIOLET -> if (isFa) "بنفش" else "Violet"
-                                            AppAccentTheme.AMBER -> if (isFa) "کهربایی" else "Amber"
-                                            AppAccentTheme.ROSE -> if (isFa) "رز" else "Rose"
-                                        }
-                                    )
-                                }
-                            )
+                            FilterChip(selected = accentTheme == t, onClick = { onAccentThemeChange(t) }, label = { Text(when (t) { AppAccentTheme.BLUE -> if (isFa) "آبی" else "Blue"; AppAccentTheme.EMERALD -> if (isFa) "زمردی" else "Emerald"; AppAccentTheme.VIOLET -> if (isFa) "بنفش" else "Violet"; AppAccentTheme.AMBER -> if (isFa) "کهربایی" else "Amber"; AppAccentTheme.ROSE -> if (isFa) "رز" else "Rose" }) })
+                        }
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (isFa) "حفظ دائمی تنظیمات پخش" else "Always Remember Settings")
+                        Switch(checked = persistPlayerSettings, onCheckedChange = { persistPlayerSettings = it; PlaybackPrefs.setPersistPlayerSettings(context, it) })
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (isFa) "حالت حریم خصوصی" else "Privacy Mode")
+                        Switch(checked = privacyMode, onCheckedChange = { onTogglePrivacyMode() })
+                    }
+                    Text("${if (isFa) "اندازه زیرنویس" else "Subtitle Size"}: ${subtitleSizeSp.toInt()}sp")
+                    Slider(value = subtitleSizeSp, onValueChange = { subtitleSizeSp = it; PlaybackPrefs.saveSubtitleSize(context, it) }, valueRange = 12f..34f)
+
+                    Text("${if (isFa) "باتری" else "Battery"}: ${batteryAdvice.batteryPercent}% • ${if (isFa) "کش" else "Cache"}: $cacheUsageText", style = MaterialTheme.typography.labelSmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedButton(onClick = { scope.launch { CacheManager.clearAll(context); cacheUsageText = "0 KB"; Toast.makeText(context, if (isFa) "کش پاک شد" else "Cache cleared", Toast.LENGTH_SHORT).show() } }) { Text(if (isFa) "پاکسازی کش" else "Clear Cache") }
+                        OutlinedButton(onClick = {
+                            showDuplicateDialog = true
+                            isScanningDuplicates = true
+                            scope.launch { duplicateGroups = DuplicateMediaFinder.findDuplicates(context, videos + audios); isScanningDuplicates = false }
+                        }) { Text(if (isFa) "اسکن تکراری‌ها" else "Duplicates") }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedButton(onClick = { exportBackupLauncher.launch("ali_player_backup.json") }) { Text(if (isFa) "بکاپ JSON" else "Export Backup") }
+                        OutlinedButton(onClick = { importBackupLauncher.launch(arrayOf("application/json", "*/*")) }) { Text(if (isFa) "بازیابی بکاپ" else "Restore") }
+                    }
+
+                    // Auto-Skip rule quick add
+                    Text(if (isFa) "قوانین پرش هوشمند تیتراژ (Auto-Skip)" else "Auto-Skip Rules", style = MaterialTheme.typography.labelLarge)
+                    OutlinedTextField(value = skipKeyword, onValueChange = { skipKeyword = it }, placeholder = { Text(if (isFa) "نام پوشه یا کلمه کلیدی" else "Folder or keyword") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedTextField(value = skipIntroSec, onValueChange = { skipIntroSec = it.filter(Char::isDigit) }, label = { Text("Intro(s)") }, singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(value = skipOutroSec, onValueChange = { skipOutroSec = it.filter(Char::isDigit) }, label = { Text("Outro(s)") }, singleLine = true, modifier = Modifier.weight(1f))
+                    }
+                    OutlinedButton(onClick = {
+                        if (skipKeyword.isNotBlank()) {
+                            skipRules = SmartAutoSkipManager.addOrUpdateRule(context, skipKeyword, skipIntroSec.toIntOrNull() ?: 0, skipOutroSec.toIntOrNull() ?: 0)
+                            skipKeyword = ""
+                        }
+                    }, modifier = Modifier.fillMaxWidth()) { Text(if (isFa) "افزودن قانون Auto-Skip" else "Add Auto-Skip Rule") }
+                    skipRules.forEach { r ->
+                        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("${r.folderOrKeyword} (${r.introEndSec}s / -${r.outroRemainSec}s)", style = MaterialTheme.typography.labelSmall)
+                            IconButton(onClick = { skipRules = SmartAutoSkipManager.deleteRule(context, r.id) }) { Icon(Icons.Default.Delete, contentDescription = "Delete", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp)) }
                         }
                     }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(if (isFa) "حفظ دائمی تنظیمات پخش" else "Always Remember Player Settings")
-                            Text(
-                                text = if (isFa) "اکولایزر، فیلتر تصویر، سرعت و نسبت تصویر" else "EQ, image filters, speed & aspect ratio",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
-                            )
-                        }
-                        Switch(
-                            checked = persistPlayerSettings,
-                            onCheckedChange = { enabled ->
-                                persistPlayerSettings = enabled
-                                PlaybackPrefs.setPersistPlayerSettings(context, enabled)
-                            }
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(if (isFa) "حالت حریم خصوصی" else "Privacy Mode")
-                            Text(
-                                text = if (isFa) "عدم ذخیره موقعیت پخش" else "Do not save resume history",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
-                            )
-                        }
-                        Switch(
-                            checked = privacyMode,
-                            onCheckedChange = { onTogglePrivacyMode() }
-                        )
-                    }
-
-                    Column {
-                        Text(
-                            if (isFa) "اندازه زیرنویس: ${subtitleSizeSp.toInt()}sp"
-                            else "Subtitle Size: ${subtitleSizeSp.toInt()}sp"
-                        )
-                        Slider(
-                            value = subtitleSizeSp,
-                            onValueChange = {
-                                subtitleSizeSp = it
-                                PlaybackPrefs.saveSubtitleSize(context, it)
-                            },
-                            valueRange = 12f..34f
-                        )
-                    }
-
-                    OutlinedButton(
-                        onClick = {
-                            PlaybackPrefs.resetAllPlayerSettings(context)
-                            Toast.makeText(
-                                context,
-                                if (isFa) "تنظیمات اکولایزر، تصویر و پخش بازنشانی شد" else "Player settings reset to default",
-                                Toast.LENGTH_SHORT
-                            ).show()
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(if (isFa) "بازنشانی تنظیمات ذخیره شده پخش" else "Reset Saved Player Settings")
+                    OutlinedButton(onClick = { PlaybackPrefs.resetAllPlayerSettings(context); Toast.makeText(context, if (isFa) "تنظیمات پخش بازنشانی شد" else "Player settings reset", Toast.LENGTH_SHORT).show() }, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (isFa) "بازنشانی تنظیمات پخش" else "Reset Player Settings")
                     }
                 }
             },
-            confirmButton = {
-                TextButton(onClick = { showSettingsDialog = false }) {
-                    Text(if (isFa) "بستن" else "Close")
-                }
-            }
+            confirmButton = { TextButton(onClick = { showSettingsDialog = false }) { Text(if (isFa) "بستن" else "Close") } }
         )
     }
 
@@ -656,118 +629,97 @@ fun HomeScreen(
 
         AlertDialog(
             onDismissRequest = { if (!isProcessingEdit) editorItem = null },
-            title = { Text(if (isFa) "برش ویدیو و استخراج صدا" else "Trim & Extract Audio") },
+            title = { Text(if (isFa) "ابزارهای ویرایش ویدیو" else "Video Tools") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(
-                        text = item.title,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.titleSmall
-                    )
-
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(text = item.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
                     if (isProcessingEdit) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             CircularProgressIndicator(modifier = Modifier.size(24.dp))
                             Text(if (isFa) "در حال پردازش..." else "Processing...")
                         }
                     } else {
                         if (item.durationMs > 0L) {
-                            Text(
-                                text = if (isFa) "بازه برش ویدیو:" else "Trim range:",
-                                style = MaterialTheme.typography.bodySmall
-                            )
                             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                                 Column {
-                                    RangeSlider(
-                                        value = trimRange,
-                                        onValueChange = { trimRange = it }
-                                    )
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
+                                    RangeSlider(value = trimRange, onValueChange = { trimRange = it })
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                         Text(formatDuration(startMs), style = MaterialTheme.typography.labelSmall)
                                         Text(formatDuration(endMs), style = MaterialTheme.typography.labelSmall)
                                     }
                                 }
                             }
-                            Button(
+                            Button(onClick = {
+                                isProcessingEdit = true
+                                scope.launch {
+                                    val res = MediaEditorHelper.trimVideo(context, item.uri, startMs, endMs)
+                                    isProcessingEdit = false
+                                    Toast.makeText(context, res.fold({ onRefresh(); editorItem = null; if (isFa) "ذخیره شد: $it" else "Saved: $it" }, { it.localizedMessage ?: "Trim failed" }), Toast.LENGTH_LONG).show()
+                                }
+                            }, modifier = Modifier.fillMaxWidth()) {
+                                Icon(Icons.Default.ContentCut, contentDescription = null); Spacer(modifier = Modifier.width(6.dp)); Text(if (isFa) "برش ویدیو (MP4)" else "Trim Video (MP4)")
+                            }
+                            OutlinedButton(onClick = {
+                                isProcessingEdit = true
+                                scope.launch {
+                                    val res = VideoSplitHelper.splitIntoEqualParts(context, item.uri, 2)
+                                    isProcessingEdit = false
+                                    Toast.makeText(context, res.fold({ onRefresh(); editorItem = null; if (isFa) "ویدیو به ۲ بخش تقسیم شد" else "Split into 2 parts" }, { it.localizedMessage ?: "Split failed" }), Toast.LENGTH_LONG).show()
+                                }
+                            }, modifier = Modifier.fillMaxWidth()) { Text(if (isFa) "تقسیم به ۲ بخش مساوی" else "Split into 2 Parts") }
+                        }
+                        if (videos.size >= 2) {
+                            OutlinedButton(
                                 onClick = {
-                                    isProcessingEdit = true
-                                    scope.launch {
-                                        val res = MediaEditorHelper.trimVideo(
-                                            context = context,
-                                            inputUri = item.uri,
-                                            startMs = startMs,
-                                            endMs = endMs
-                                        )
-                                        isProcessingEdit = false
-                                        val msg = res.fold(
-                                            onSuccess = { path ->
-                                                onRefresh()
-                                                editorItem = null
-                                                if (isFa) "ذخیره شد: $path" else "Saved: $path"
-                                            },
-                                            onFailure = { err ->
-                                                if (isFa) "خطا در برش: ${err.localizedMessage ?: "نامشخص"}"
-                                                else "Trim failed: ${err.localizedMessage ?: "Unknown"}"
-                                            }
-                                        )
-                                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                    val nextVideo = videos.firstOrNull { it.id != item.id }
+                                    if (nextVideo != null) {
+                                        isProcessingEdit = true
+                                        scope.launch {
+                                            val res = VideoMergeHelper.mergeVideos(
+                                                context = context,
+                                                inputUris = listOf(item.uri, nextVideo.uri)
+                                            )
+                                            isProcessingEdit = false
+                                            Toast.makeText(
+                                                context,
+                                                res.fold(
+                                                    onSuccess = { path ->
+                                                        onRefresh()
+                                                        editorItem = null
+                                                        if (isFa) "ادغام شد: $path" else "Merged: $path"
+                                                    },
+                                                    onFailure = { it.localizedMessage ?: "Merge failed" }
+                                                ),
+                                                Toast.LENGTH_LONG
+                                            ).show()
+                                        }
                                     }
                                 },
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Icon(Icons.Default.ContentCut, contentDescription = null)
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(if (isFa) "ذخیره ویدیوی برش‌خورده (MP4)" else "Save Trimmed Video (MP4)")
+                                Text(if (isFa) "ادغام با ویدیوی بعدی (MP4)" else "Merge with Next Video (MP4)")
                             }
                         }
-
-                        OutlinedButton(
-                            onClick = {
-                                isProcessingEdit = true
-                                scope.launch {
-                                    val res = MediaEditorHelper.extractAudio(
-                                        context = context,
-                                        inputUri = item.uri
-                                    )
-                                    isProcessingEdit = false
-                                    val msg = res.fold(
-                                        onSuccess = { path ->
-                                            onRefresh()
-                                            editorItem = null
-                                            if (isFa) "صدا استخراج شد: $path" else "Audio saved: $path"
-                                        },
-                                        onFailure = { err ->
-                                            if (isFa) "خطا در استخراج صدا: ${err.localizedMessage ?: "نامشخص"}"
-                                            else "Extract failed: ${err.localizedMessage ?: "Unknown"}"
-                                        }
-                                    )
-                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(Icons.Default.MusicNote, contentDescription = null)
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(if (isFa) "استخراج صدا (M4A)" else "Extract Audio (M4A)")
-                        }
+                        OutlinedButton(onClick = {
+                            isProcessingEdit = true
+                            scope.launch {
+                                val res = ContactSheetGenerator.generateAndSave(context, item.uri, item.title)
+                                isProcessingEdit = false
+                                Toast.makeText(context, res.fold({ if (isFa) "شیت پیش‌نمایش ذخیره شد: $it" else "Saved: $it" }, { it.localizedMessage ?: "Failed" }), Toast.LENGTH_LONG).show()
+                            }
+                        }, modifier = Modifier.fillMaxWidth()) { Text(if (isFa) "ساخت شیت پیش‌نمایش (Contact Sheet)" else "Generate Contact Sheet") }
+                        OutlinedButton(onClick = {
+                            isProcessingEdit = true
+                            scope.launch {
+                                val res = MediaEditorHelper.extractAudio(context, item.uri)
+                                isProcessingEdit = false
+                                Toast.makeText(context, res.fold({ onRefresh(); editorItem = null; if (isFa) "صدا استخراج شد: $it" else "Audio saved: $it" }, { it.localizedMessage ?: "Extract failed" }), Toast.LENGTH_LONG).show()
+                            }
+                        }, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.MusicNote, contentDescription = null); Spacer(modifier = Modifier.width(6.dp)); Text(if (isFa) "استخراج صدا (M4A)" else "Extract Audio (M4A)") }
                     }
                 }
             },
-            confirmButton = {
-                TextButton(
-                    enabled = !isProcessingEdit,
-                    onClick = { editorItem = null }
-                ) {
-                    Text(if (isFa) "بستن" else "Close")
-                }
-            }
+            confirmButton = { TextButton(enabled = !isProcessingEdit, onClick = { editorItem = null }) { Text(if (isFa) "بستن" else "Close") } }
         )
     }
 
@@ -775,32 +727,9 @@ fun HomeScreen(
         AlertDialog(
             onDismissRequest = { showCreatePlaylistDialog = false },
             title = { Text(if (isFa) "ایجاد لیست پخش جدید" else "New Playlist") },
-            text = {
-                OutlinedTextField(
-                    value = newPlaylistName,
-                    onValueChange = { newPlaylistName = it },
-                    placeholder = { Text(if (isFa) "نام لیست پخش..." else "Playlist name...") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            },
-            confirmButton = {
-                Button(onClick = {
-                    val trimmed = newPlaylistName.trim()
-                    if (trimmed.isNotEmpty()) {
-                        playlists = PlaylistStorage.createPlaylist(context, trimmed)
-                        showCreatePlaylistDialog = false
-                        newPlaylistName = ""
-                    }
-                }) {
-                    Text(if (isFa) "ایجاد" else "Create")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showCreatePlaylistDialog = false }) {
-                    Text(if (isFa) "انصراف" else "Cancel")
-                }
-            }
+            text = { OutlinedTextField(value = newPlaylistName, onValueChange = { newPlaylistName = it }, placeholder = { Text(if (isFa) "نام لیست پخش..." else "Playlist name...") }, singleLine = true, modifier = Modifier.fillMaxWidth()) },
+            confirmButton = { Button(onClick = { val t = newPlaylistName.trim(); if (t.isNotEmpty()) { playlists = PlaylistStorage.createPlaylist(context, t); showCreatePlaylistDialog = false; newPlaylistName = "" } }) { Text(if (isFa) "ایجاد" else "Create") } },
+            dismissButton = { TextButton(onClick = { showCreatePlaylistDialog = false }) { Text(if (isFa) "انصراف" else "Cancel") } }
         )
     }
 
@@ -810,69 +739,23 @@ fun HomeScreen(
             title = { Text(if (isFa) "افزودن به لیست پخش" else "Add to Playlist") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (playlists.isEmpty()) {
-                        Text(
-                            if (isFa) "هنوز لیست پخشی وجود ندارد. ابتدا یک لیست بسازید."
-                            else "No playlists yet. Create one first."
-                        )
-                    } else {
-                        playlists.forEach { pl ->
-                            val alreadyIn = pl.itemUris.contains(mediaItem.uri.toString())
-                            Card(
-                                shape = RoundedCornerShape(10.dp),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        playlists = PlaylistStorage.addItemToPlaylist(
-                                            context = context,
-                                            playlistId = pl.id,
-                                            itemUri = mediaItem.uri.toString()
-                                        )
-                                        val msg = if (alreadyIn) {
-                                            if (isFa) "قبلاً در «${pl.name}» وجود دارد" else "Already in ${pl.name}"
-                                        } else {
-                                            if (isFa) "به «${pl.name}» اضافه شد" else "Added to ${pl.name}"
-                                        }
-                                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                                        itemToAddToPlaylist = null
-                                    }
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(pl.name, style = MaterialTheme.typography.bodyLarge)
-                                    if (alreadyIn) {
-                                        Text(
-                                            if (isFa) "موجود" else "Added",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                    }
-                                }
+                    playlists.forEach { pl ->
+                        val alreadyIn = pl.itemUris.contains(mediaItem.uri.toString())
+                        Card(shape = RoundedCornerShape(10.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant), modifier = Modifier.fillMaxWidth().clickable {
+                            playlists = PlaylistStorage.addItemToPlaylist(context, pl.id, mediaItem.uri.toString())
+                            Toast.makeText(context, if (alreadyIn) (if (isFa) "قبلاً موجود است" else "Already added") else (if (isFa) "اضافه شد" else "Added"), Toast.LENGTH_SHORT).show()
+                            itemToAddToPlaylist = null
+                        }) {
+                            Row(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(pl.name, style = MaterialTheme.typography.bodyLarge)
+                                if (alreadyIn) Text(if (isFa) "موجود" else "Added", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                             }
                         }
                     }
-                    TextButton(onClick = {
-                        itemToAddToPlaylist = null
-                        newPlaylistName = ""
-                        showCreatePlaylistDialog = true
-                    }) {
-                        Icon(Icons.Default.Add, contentDescription = null)
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(if (isFa) "ساخت لیست پخش جدید" else "Create New Playlist")
-                    }
+                    TextButton(onClick = { itemToAddToPlaylist = null; newPlaylistName = ""; showCreatePlaylistDialog = true }) { Icon(Icons.Default.Add, contentDescription = null); Spacer(modifier = Modifier.width(6.dp)); Text(if (isFa) "ساخت لیست جدید" else "New Playlist") }
                 }
             },
-            confirmButton = {
-                TextButton(onClick = { itemToAddToPlaylist = null }) {
-                    Text(if (isFa) "بستن" else "Close")
-                }
-            }
+            confirmButton = { TextButton(onClick = { itemToAddToPlaylist = null }) { Text(if (isFa) "بستن" else "Close") } }
         )
     }
 
@@ -880,46 +763,9 @@ fun HomeScreen(
         AlertDialog(
             onDismissRequest = { showStreamDialog = false },
             title = { Text(if (isFa) "پخش از لینک استریم" else "Play Stream URL") },
-            text = {
-                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                    OutlinedTextField(
-                        value = streamUrl,
-                        onValueChange = { streamUrl = it },
-                        placeholder = { Text("https://example.com/video.mp4 or .m3u8") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val trimmed = streamUrl.trim()
-                        if (trimmed.isNotEmpty()) {
-                            val streamItem = VideoItem(
-                                id = System.currentTimeMillis(),
-                                title = trimmed.substringAfterLast('/').ifBlank { "Online Stream" },
-                                uri = Uri.parse(trimmed),
-                                durationMs = 0L,
-                                sizeBytes = 0L,
-                                dateAddedSec = System.currentTimeMillis() / 1000L,
-                                folderName = "Stream",
-                                isStream = true
-                            )
-                            onPlayVideo(streamItem, listOf(streamItem))
-                            showStreamDialog = false
-                            streamUrl = ""
-                        }
-                    }
-                ) {
-                    Text(if (isFa) "پخش" else "Play")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showStreamDialog = false }) {
-                    Text(if (isFa) "انصراف" else "Cancel")
-                }
-            }
+            text = { CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) { OutlinedTextField(value = streamUrl, onValueChange = { streamUrl = it }, placeholder = { Text("https://example.com/video.mp4 or .m3u8") }, singleLine = true, modifier = Modifier.fillMaxWidth()) } },
+            confirmButton = { Button(onClick = { val t = streamUrl.trim(); if (t.isNotEmpty()) { val s = VideoItem(System.currentTimeMillis(), t.substringAfterLast('/').ifBlank { "Online Stream" }, Uri.parse(t), 0L, 0L, System.currentTimeMillis() / 1000L, "Stream", isStream = true); onPlayVideo(s, listOf(s)); showStreamDialog = false; streamUrl = "" } }) { Text(if (isFa) "پخش" else "Play") } },
+            dismissButton = { TextButton(onClick = { showStreamDialog = false }) { Text(if (isFa) "انصراف" else "Cancel") } }
         )
     }
 
@@ -927,59 +773,27 @@ fun HomeScreen(
         val hasPin = PlaybackPrefs.hasVaultPin(context)
         AlertDialog(
             onDismissRequest = { showPinDialog = false },
-            title = {
-                Text(
-                    if (hasPin) (if (isFa) "ورود به بخش خصوصی" else "Unlock Private Vault")
-                    else (if (isFa) "تنظیم رمز ۴ رقمی" else "Set 4-Digit PIN")
-                )
-            },
+            title = { Text(if (hasPin) (if (isFa) "ورود به بخش خصوصی" else "Unlock Private Vault") else (if (isFa) "تنظیم رمز ۴ رقمی" else "Set 4-Digit PIN")) },
             text = {
                 Column {
                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                        OutlinedTextField(
-                            value = pinInput,
-                            onValueChange = { if (it.length <= 6) pinInput = it.filter(Char::isDigit) },
-                            visualTransformation = PasswordVisualTransformation(),
-                            singleLine = true,
-                            placeholder = { Text("PIN") },
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                        OutlinedTextField(value = pinInput, onValueChange = { if (it.length <= 6) pinInput = it.filter(Char::isDigit) }, visualTransformation = PasswordVisualTransformation(), singleLine = true, placeholder = { Text("PIN") }, modifier = Modifier.fillMaxWidth())
                     }
-                    pinError?.let { err ->
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(err, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                    }
+                    pinError?.let { err -> Spacer(modifier = Modifier.height(6.dp)); Text(err, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                 }
             },
             confirmButton = {
                 Button(onClick = {
                     if (hasPin) {
-                        if (PlaybackPrefs.verifyVaultPin(context, pinInput)) {
-                            isVaultUnlocked = true
-                            activeTab = HomeTab.PRIVATE
-                            showPinDialog = false
-                        } else {
-                            pinError = if (isFa) "رمز اشتباه است." else "Incorrect PIN."
-                        }
+                        if (PlaybackPrefs.verifyVaultPin(context, pinInput)) { isVaultUnlocked = true; activeTab = HomeTab.PRIVATE; showPinDialog = false }
+                        else pinError = if (isFa) "رمز اشتباه است." else "Incorrect PIN."
                     } else {
-                        if (pinInput.length < 4) {
-                            pinError = if (isFa) "حداقل ۴ رقم وارد کنید." else "Enter at least 4 digits."
-                        } else {
-                            PlaybackPrefs.setVaultPin(context, pinInput)
-                            isVaultUnlocked = true
-                            activeTab = HomeTab.PRIVATE
-                            showPinDialog = false
-                        }
+                        if (pinInput.length < 4) pinError = if (isFa) "حداقل ۴ رقم وارد کنید." else "Enter at least 4 digits."
+                        else { PlaybackPrefs.setVaultPin(context, pinInput); isVaultUnlocked = true; activeTab = HomeTab.PRIVATE; showPinDialog = false }
                     }
-                }) {
-                    Text(if (isFa) "تایید" else "Confirm")
-                }
+                }) { Text(if (isFa) "تایید" else "Confirm") }
             },
-            dismissButton = {
-                TextButton(onClick = { showPinDialog = false }) {
-                    Text(if (isFa) "انصراف" else "Cancel")
-                }
-            }
+            dismissButton = { TextButton(onClick = { showPinDialog = false }) { Text(if (isFa) "انصراف" else "Cancel") } }
         )
     }
 
@@ -995,231 +809,80 @@ fun HomeScreen(
                         Text("${if (isFa) "مدت" else "Duration"}: ${formatDuration(item.durationMs)}")
                         Text("${if (isFa) "حجم" else "Size"}: ${formatSize(item.sizeBytes)}")
                         infoDetails?.let { d ->
-                            if (d.width != null && d.height != null) {
-                                Text("${if (isFa) "رزولوشن" else "Resolution"}: ${d.width}x${d.height}")
-                            }
-                            if (d.bitrateKbps != null) {
-                                Text("${if (isFa) "بیت‌ریت" else "Bitrate"}: ${d.bitrateKbps} kbps")
-                            }
-                            if (!d.mimeType.isNullOrBlank()) {
-                                Text("${if (isFa) "نوع" else "MIME"}: ${d.mimeType}")
-                            }
+                            if (d.width != null && d.height != null) Text("${if (isFa) "رزولوشن" else "Resolution"}: ${d.width}x${d.height}")
+                            if (d.bitrateKbps != null) Text("${if (isFa) "بیت‌ریت" else "Bitrate"}: ${d.bitrateKbps} kbps")
+                            if (!d.mimeType.isNullOrBlank()) Text("MIME: ${d.mimeType}")
                         }
-                        Text(
-                            text = item.uri.toString(),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
-                        )
+                        infoAudioTags?.let { tag ->
+                            if (!tag.album.isNullOrBlank()) Text("Album: ${tag.album}")
+                            if (!tag.genre.isNullOrBlank()) Text("Genre: ${tag.genre}")
+                            if (!tag.year.isNullOrBlank()) Text("Year: ${tag.year}")
+                            if (tag.sampleRateHz != null) Text("Sample Rate: ${tag.sampleRateHz} Hz")
+                            if (tag.channelCount != null) Text("Channels: ${tag.channelCount}")
+                        }
+                        Text(text = item.uri.toString(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
                     }
                 }
             },
-            confirmButton = {
-                TextButton(onClick = { infoItem = null }) {
-                    Text(if (isFa) "بستن" else "Close")
-                }
-            }
+            confirmButton = { TextButton(onClick = { infoItem = null }) { Text(if (isFa) "بستن" else "Close") } }
         )
     }
 }
 
 @Composable
-private fun PlaylistRowCard(
-    playlist: CustomPlaylist,
-    itemCount: Int,
-    isFa: Boolean,
-    onClick: () -> Unit,
-    onDelete: () -> Unit
-) {
-    Card(
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.PlaylistPlay,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(40.dp)
-            )
+private fun PlaylistRowCard(playlist: CustomPlaylist, itemCount: Int, isFa: Boolean, onClick: () -> Unit, onDelete: () -> Unit) {
+    Card(shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)) {
+        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.AutoMirrored.Filled.PlaylistPlay, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(40.dp))
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(playlist.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(
-                    text = if (isFa) "$itemCount فایل" else "$itemCount items",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
-                )
+                Text(if (isFa) "$itemCount فایل" else "$itemCount items", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
             }
-            IconButton(onClick = onDelete) {
-                Icon(
-                    imageVector = Icons.Default.Delete,
-                    contentDescription = "Delete Playlist",
-                    tint = MaterialTheme.colorScheme.error
-                )
-            }
+            IconButton(onClick = onDelete) { Icon(Icons.Default.Delete, contentDescription = "Delete Playlist", tint = MaterialTheme.colorScheme.error) }
         }
     }
 }
 
 @Composable
-private fun EmptyState(
-    isFa: Boolean,
-    onRefresh: () -> Unit,
-    onPickFile: () -> Unit
-) {
-    Box(
-        modifier = Modifier.fillMaxSize(),
-        contentAlignment = Alignment.Center
-    ) {
+private fun EmptyState(isFa: Boolean, onRefresh: () -> Unit, onPickFile: () -> Unit) {
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(text = if (isFa) "فایلی پیدا نشد." else "No files found.")
+            Text(if (isFa) "فایلی پیدا نشد." else "No files found.")
             Spacer(modifier = Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onRefresh) {
-                    Icon(Icons.Default.Refresh, contentDescription = null)
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(if (isFa) "بروزرسانی" else "Refresh")
-                }
-                TextButton(onClick = onPickFile) {
-                    Text(if (isFa) "انتخاب فایل" else "Pick File")
-                }
+                Button(onClick = onRefresh) { Icon(Icons.Default.Refresh, contentDescription = null); Spacer(modifier = Modifier.width(6.dp)); Text(if (isFa) "بروزرسانی" else "Refresh") }
+                TextButton(onClick = onPickFile) { Text(if (isFa) "انتخاب فایل" else "Pick File") }
             }
         }
     }
 }
 
 @Composable
-private fun MediaRowCard(
-    item: VideoItem,
-    isHidden: Boolean,
-    showHideAction: Boolean,
-    inPlaylistView: Boolean,
-    onClick: () -> Unit,
-    onEditClick: () -> Unit,
-    onAddToPlaylistClick: () -> Unit,
-    onRemoveFromPlaylistClick: () -> Unit,
-    onInfoClick: () -> Unit,
-    onHideClick: () -> Unit
-) {
+private fun MediaRowCard(item: VideoItem, isHidden: Boolean, showHideAction: Boolean, inPlaylistView: Boolean, onClick: () -> Unit, onEditClick: () -> Unit, onAddToPlaylistClick: () -> Unit, onRemoveFromPlaylistClick: () -> Unit, onInfoClick: () -> Unit, onHideClick: () -> Unit) {
     val context = LocalContext.current
     var thumbnail by remember(item.uri) { mutableStateOf<Bitmap?>(null) }
-
-    LaunchedEffect(item.uri, item.isAudio) {
-        thumbnail = ThumbnailLoader.loadThumbnail(
-            context = context,
-            uri = item.uri,
-            isAudio = item.isAudio,
-            sizePx = 240
-        )
-    }
-
-    Card(
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(56.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
-                contentAlignment = Alignment.Center
-            ) {
+    LaunchedEffect(item.uri, item.isAudio) { thumbnail = ThumbnailLoader.loadThumbnail(context, item.uri, item.isAudio, 240) }
+    Card(shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)) {
+        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(modifier = Modifier.size(56.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
                 val bmp = thumbnail
-                if (bmp != null && !bmp.isRecycled) {
-                    Image(
-                        bitmap = bmp.asImageBitmap(),
-                        contentDescription = item.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    Icon(
-                        imageVector = if (item.isAudio) Icons.Default.MusicNote else Icons.Default.PlayCircle,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(32.dp)
-                    )
-                }
+                if (bmp != null && !bmp.isRecycled) Image(bitmap = bmp.asImageBitmap(), contentDescription = item.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                else Icon(if (item.isAudio) Icons.Default.MusicNote else Icons.Default.PlayCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(32.dp))
             }
             Spacer(modifier = Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = item.title,
-                    style = MaterialTheme.typography.titleSmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Text(text = item.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(modifier = Modifier.height(4.dp))
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                    Text(
-                        text = "${item.folderName} • ${formatDuration(item.durationMs)} • ${formatSize(item.sizeBytes)}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Text("${item.folderName} • ${formatDuration(item.durationMs)} • ${formatSize(item.sizeBytes)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
-            if (!item.isAudio) {
-                IconButton(onClick = onEditClick) {
-                    Icon(
-                        imageVector = Icons.Default.ContentCut,
-                        contentDescription = "Trim or Extract Audio",
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
-            if (inPlaylistView) {
-                IconButton(onClick = onRemoveFromPlaylistClick) {
-                    Icon(
-                        imageVector = Icons.Default.Delete,
-                        contentDescription = "Remove from Playlist",
-                        tint = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            } else {
-                IconButton(onClick = onAddToPlaylistClick) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.PlaylistAdd,
-                        contentDescription = "Add to Playlist",
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
-            if (showHideAction) {
-                IconButton(onClick = onHideClick) {
-                    Icon(
-                        imageVector = if (isHidden) Icons.Default.LockOpen else Icons.Default.Lock,
-                        contentDescription = "Hide/Unhide",
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
-            IconButton(onClick = onInfoClick) {
-                Icon(
-                    imageVector = Icons.Default.Info,
-                    contentDescription = "Info",
-                    modifier = Modifier.size(20.dp)
-                )
-            }
+            if (!item.isAudio) IconButton(onClick = onEditClick) { Icon(Icons.Default.ContentCut, contentDescription = "Tools", modifier = Modifier.size(20.dp)) }
+            if (inPlaylistView) IconButton(onClick = onRemoveFromPlaylistClick) { Icon(Icons.Default.Delete, contentDescription = "Remove", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(20.dp)) }
+            else IconButton(onClick = onAddToPlaylistClick) { Icon(Icons.AutoMirrored.Filled.PlaylistAdd, contentDescription = "Add", modifier = Modifier.size(20.dp)) }
+            if (showHideAction) IconButton(onClick = onHideClick) { Icon(if (isHidden) Icons.Default.LockOpen else Icons.Default.Lock, contentDescription = "Hide", modifier = Modifier.size(20.dp)) }
+            IconButton(onClick = onInfoClick) { Icon(Icons.Default.Info, contentDescription = "Info", modifier = Modifier.size(20.dp)) }
         }
     }
 }
@@ -1237,9 +900,6 @@ private fun formatDuration(ms: Long): String {
 private fun formatSize(bytes: Long): String {
     if (bytes <= 0L) return "0 MB"
     val mb = bytes / (1024.0 * 1024.0)
-    return if (mb >= 1024.0) {
-        String.format(Locale.US, "%.2f GB", mb / 1024.0)
-    } else {
-        String.format(Locale.US, "%.1f MB", mb)
-    }
+    return if (mb >= 1024.0) String.format(Locale.US, "%.2f GB", mb / 1024.0)
+    else String.format(Locale.US, "%.1f MB", mb)
 }
