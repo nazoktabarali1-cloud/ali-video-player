@@ -37,6 +37,7 @@ import com.videoplayer.pro.data.VideoRepository
 import com.videoplayer.pro.model.AppLanguage
 import com.videoplayer.pro.model.VideoItem
 import com.videoplayer.pro.ui.home.HomeScreen
+import com.videoplayer.pro.ui.player.DualPlayerScreen
 import com.videoplayer.pro.ui.player.PlayerScreen
 import com.videoplayer.pro.ui.theme.VideoPlayerTheme
 import kotlinx.coroutines.launch
@@ -75,6 +76,7 @@ class MainActivity : ComponentActivity() {
             var audios by remember { mutableStateOf<List<VideoItem>>(emptyList()) }
             var activeVideo by remember { mutableStateOf<VideoItem?>(null) }
             var activePlaylist by remember { mutableStateOf<List<VideoItem>>(emptyList()) }
+            var showDualPlay by remember { mutableStateOf(false) }
             var hasPermission by remember { mutableStateOf(checkAllPermissions()) }
 
             val scope = rememberCoroutineScope()
@@ -90,9 +92,7 @@ class MainActivity : ComponentActivity() {
                 contract = ActivityResultContracts.RequestMultiplePermissions()
             ) { result ->
                 hasPermission = result.values.any { it }
-                if (hasPermission) {
-                    reloadMedia()
-                }
+                if (hasPermission) reloadMedia()
             }
 
             val filePickerLauncher = rememberLauncherForActivityResult(
@@ -114,9 +114,7 @@ class MainActivity : ComponentActivity() {
             }
 
             LaunchedEffect(hasPermission) {
-                if (hasPermission) {
-                    reloadMedia()
-                }
+                if (hasPermission) reloadMedia()
             }
 
             VideoPlayerTheme(
@@ -125,58 +123,66 @@ class MainActivity : ComponentActivity() {
                 accentTheme = accentTheme
             ) {
                 val current = activeVideo
-                if (current != null) {
-                    PlayerScreen(
-                        video = current,
-                        playlist = activePlaylist.ifEmpty { listOf(current) },
-                        language = language,
-                        onSelectVideo = { next -> activeVideo = next },
-                        onBack = { activeVideo = null }
-                    )
-                } else {
-                    HomeScreen(
-                        videos = videos,
-                        audios = audios,
-                        hiddenUris = hiddenUris,
-                        hasPermission = hasPermission,
-                        darkTheme = darkTheme,
-                        accentTheme = accentTheme,
-                        privacyMode = privacyMode,
-                        language = language,
-                        sortMode = sortMode,
-                        onSortModeChange = { mode ->
-                            sortMode = mode
-                            PlaybackPrefs.saveSortMode(this@MainActivity, mode)
-                        },
-                        onDarkThemeChange = { isDark ->
-                            darkTheme = isDark
-                            PlaybackPrefs.saveDarkTheme(this@MainActivity, isDark)
-                        },
-                        onAccentThemeChange = { theme ->
-                            accentTheme = theme
-                            PlaybackPrefs.saveAccentTheme(this@MainActivity, theme)
-                        },
-                        onTogglePrivacyMode = {
-                            privacyMode = !privacyMode
-                            PlaybackPrefs.setPrivacyMode(this@MainActivity, privacyMode)
-                        },
-                        onLanguageChange = { lang ->
-                            language = lang
-                            PlaybackPrefs.saveLanguage(this@MainActivity, lang)
-                        },
-                        onToggleHideVideo = { item ->
-                            hiddenUris = PlaybackPrefs.toggleHiddenUri(this@MainActivity, item.uri.toString())
-                        },
-                        onRequestPermission = { permissionLauncher.launch(requiredPermissions) },
-                        onRefresh = { reloadMedia() },
-                        onPickFile = {
-                            filePickerLauncher.launch(arrayOf("video/*", "audio/*"))
-                        },
-                        onPlayVideo = { item, queue ->
-                            activePlaylist = queue
-                            activeVideo = item
-                        }
-                    )
+                when {
+                    showDualPlay -> {
+                        DualPlayerScreen(
+                            language = language,
+                            onBack = { showDualPlay = false }
+                        )
+                    }
+                    current != null -> {
+                        PlayerScreen(
+                            video = current,
+                            playlist = activePlaylist.ifEmpty { listOf(current) },
+                            language = language,
+                            onSelectVideo = { next -> activeVideo = next },
+                            onBack = { activeVideo = null }
+                        )
+                    }
+                    else -> {
+                        HomeScreen(
+                            videos = videos,
+                            audios = audios,
+                            hiddenUris = hiddenUris,
+                            hasPermission = hasPermission,
+                            darkTheme = darkTheme,
+                            accentTheme = accentTheme,
+                            privacyMode = privacyMode,
+                            language = language,
+                            sortMode = sortMode,
+                            onSortModeChange = { mode ->
+                                sortMode = mode
+                                PlaybackPrefs.saveSortMode(this@MainActivity, mode)
+                            },
+                            onDarkThemeChange = { isDark ->
+                                darkTheme = isDark
+                                PlaybackPrefs.saveDarkTheme(this@MainActivity, isDark)
+                            },
+                            onAccentThemeChange = { theme ->
+                                accentTheme = theme
+                                PlaybackPrefs.saveAccentTheme(this@MainActivity, theme)
+                            },
+                            onTogglePrivacyMode = {
+                                privacyMode = !privacyMode
+                                PlaybackPrefs.setPrivacyMode(this@MainActivity, privacyMode)
+                            },
+                            onLanguageChange = { lang ->
+                                language = lang
+                                PlaybackPrefs.saveLanguage(this@MainActivity, lang)
+                            },
+                            onToggleHideVideo = { item ->
+                                hiddenUris = PlaybackPrefs.toggleHiddenUri(this@MainActivity, item.uri.toString())
+                            },
+                            onRequestPermission = { permissionLauncher.launch(requiredPermissions) },
+                            onRefresh = { reloadMedia() },
+                            onPickFile = { filePickerLauncher.launch(arrayOf("video/*", "audio/*")) },
+                            onOpenDualPlay = { showDualPlay = true },
+                            onPlayVideo = { item, queue ->
+                                activePlaylist = queue
+                                activeVideo = item
+                            }
+                        )
+                    }
                 }
 
                 crashReport?.let { report ->
@@ -186,9 +192,7 @@ class MainActivity : ComponentActivity() {
                             CrashRecoveryHandler.clearLastCrashReport(this@MainActivity)
                             crashReport = null
                         },
-                        title = {
-                            Text(if (isFa) "بازیابی پس از خطا" else "Crash Recovery")
-                        },
+                        title = { Text(if (isFa) "بازیابی پس از خطا" else "Crash Recovery") },
                         text = {
                             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                                 Text(
@@ -197,10 +201,7 @@ class MainActivity : ComponentActivity() {
                                 )
                                 Spacer(modifier = Modifier.height(8.dp))
                                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                                    Text(
-                                        text = report,
-                                        style = MaterialTheme.typography.bodySmall
-                                    )
+                                    Text(text = report, style = MaterialTheme.typography.bodySmall)
                                 }
                             }
                         },
@@ -208,9 +209,7 @@ class MainActivity : ComponentActivity() {
                             TextButton(onClick = {
                                 CrashRecoveryHandler.clearLastCrashReport(this@MainActivity)
                                 crashReport = null
-                            }) {
-                                Text(if (isFa) "پاک کردن و ادامه" else "Clear & Continue")
-                            }
+                            }) { Text(if (isFa) "پاک کردن و ادامه" else "Clear & Continue") }
                         }
                     )
                 }
