@@ -572,7 +572,6 @@ fun PlayerScreen(
         }
     }
 
-    // Throttled progress updates (500ms when controls hidden, 250ms when visible)
     LaunchedEffect(controller, isPlaying, isSeeking, showControls, pointAMs, pointBMs) {
         val player = controller ?: return@LaunchedEffect
         val skipRule = SmartAutoSkipManager.findMatchingRule(context, video.title, video.folderName)
@@ -776,7 +775,6 @@ fun PlayerScreen(
                 }
             }
         } else {
-            // Isolated Video Surface: avoids recomposing on seekbar ticks for smooth 4K playback
             VideoSurfaceLayer(
                 controller = controller,
                 resizeMode = resizeModes[resizeModeIndex].first,
@@ -792,7 +790,6 @@ fun PlayerScreen(
             )
         }
 
-        // Lightweight Eye-Comfort / Night Warmth Overlay (zero GPU filter overhead on 4K)
         if (nightComfortEnabled && !video.isAudio) {
             Box(
                 modifier = Modifier
@@ -801,7 +798,6 @@ fun PlayerScreen(
             )
         }
 
-        // Hold-for-2x Speed Indicator
         if (isTempFastForward) {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 Text(
@@ -818,7 +814,6 @@ fun PlayerScreen(
             }
         }
 
-        // Live 4K Stats for Nerds HUD
         if (showStatsHud && !video.isAudio) {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 Column(
@@ -882,71 +877,31 @@ fun PlayerScreen(
                         modifier = Modifier.align(Alignment.CenterStart).padding(16.dp).background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(50))
                     ) { Icon(Icons.Default.LockOpen, contentDescription = "Unlock", tint = Color.White) }
                 } else {
+                    // Compact Top Bar: Back + Title + Subtitles + Equalizer + More (⋮) so nothing overflows in portrait
                     Row(
                         modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter).padding(horizontal = 4.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White) }
-                        Text(text = video.title, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-
-                        IconButton(onClick = {
-                            if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                                triggerVoiceControl()
-                            } else {
-                                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                            }
-                        }) {
-                            Icon(Icons.Default.Mic, contentDescription = "Voice Control", tint = Color.White)
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
                         }
-
-                        IconButton(onClick = {
-                            backgroundPlayEnabled = !backgroundPlayEnabled
-                            if (persistSettings) PlaybackPrefs.saveBackgroundPlay(context, backgroundPlayEnabled)
-                            Toast.makeText(context, if (backgroundPlayEnabled) (if (isFa) "پخش پس‌زمینه فعال" else "Background ON") else (if (isFa) "پخش پس‌زمینه غیرفعال" else "Background OFF"), Toast.LENGTH_SHORT).show()
-                        }) {
-                            Icon(Icons.Default.Headphones, contentDescription = "Background Play", tint = if (backgroundPlayEnabled) MaterialTheme.colorScheme.primary else Color.White)
-                        }
-
-                        if (audioTrackGroups.isNotEmpty()) {
-                            Box {
-                                IconButton(onClick = { showAudioTrackMenu = true }) { Icon(Icons.Default.AudioFile, contentDescription = "Audio Track", tint = Color.White) }
-                                DropdownMenu(expanded = showAudioTrackMenu, onDismissRequest = { showAudioTrackMenu = false }) {
-                                    audioTrackGroups.forEachIndexed { gIdx, group ->
-                                        for (tIdx in 0 until group.length) {
-                                            val fmt = group.getTrackFormat(tIdx)
-                                            val label = fmt.label ?: fmt.language ?: "Track ${gIdx + 1}"
-                                            DropdownMenuItem(text = { Text(label) }, onClick = {
-                                                controller?.let { p -> p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, listOf(tIdx))).build() }
-                                                showAudioTrackMenu = false
-                                            })
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        Text(
+                            text = video.title,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.titleSmall,
+                            modifier = Modifier.weight(1f)
+                        )
 
                         if (!video.isAudio) {
-                            IconButton(onClick = { showFilterDialog = true }) {
-                                Icon(Icons.Default.Tune, contentDescription = "Filters", tint = if (!performanceMode4K && (filterPreset != VideoFilterPreset.NORMAL || abs(contrastValue - 1f) > 0.01f || abs(saturationValue - 1f) > 0.01f || abs(brightnessOffset) > 1f)) MaterialTheme.colorScheme.primary else Color.White)
-                            }
-                        }
-
-                        IconButton(onClick = { initEqualizerIfNeeded(serviceAudioSessionId); showEqualizerDialog = true }) {
-                            Icon(Icons.Default.Equalizer, contentDescription = "Equalizer", tint = if (eqEnabled || dspState.enabled) MaterialTheme.colorScheme.primary else Color.White)
-                        }
-
-                        if (!video.isAudio) {
-                            IconButton(onClick = {
-                                val pos = controller?.currentPosition ?: 0L
-                                scope.launch {
-                                    val ok = FrameCaptureHelper.saveFrameScreenshot(context, video.uri, pos)
-                                    Toast.makeText(context, if (ok) (if (isFa) "اسکرین‌شات ذخیره شد" else "Screenshot saved") else (if (isFa) "خطا در ذخیره" else "Failed"), Toast.LENGTH_SHORT).show()
-                                }
-                            }) { Icon(Icons.Default.CameraAlt, contentDescription = "Screenshot", tint = Color.White) }
-
                             Box {
                                 IconButton(onClick = { showSubtitleMenu = true }) {
-                                    Icon(if (subtitlesEnabled) Icons.Default.Subtitles else Icons.Default.SubtitlesOff, contentDescription = "Subtitles", tint = if (externalSubtitleUri != null && subtitlesEnabled) MaterialTheme.colorScheme.primary else Color.White)
+                                    Icon(
+                                        if (subtitlesEnabled) Icons.Default.Subtitles else Icons.Default.SubtitlesOff,
+                                        contentDescription = "Subtitles",
+                                        tint = if (externalSubtitleUri != null && subtitlesEnabled) MaterialTheme.colorScheme.primary else Color.White
+                                    )
                                 }
                                 DropdownMenu(expanded = showSubtitleMenu, onDismissRequest = { showSubtitleMenu = false }) {
                                     DropdownMenuItem(text = { Text(if (isFa) "انتخاب زیرنویس خارجی" else "Load External Subtitle") }, onClick = { showSubtitleMenu = false; subtitlePicker.launch(arrayOf("*/*")) })
@@ -965,9 +920,15 @@ fun PlayerScreen(
                             }
                         }
 
-                        // More Tools Menu (4K Boost, Live Stats, Night Comfort, Sleep, Bookmarks, Motion, Silence, Waveform, Wi-Fi, PiP, Lock)
+                        IconButton(onClick = { initEqualizerIfNeeded(serviceAudioSessionId); showEqualizerDialog = true }) {
+                            Icon(Icons.Default.Equalizer, contentDescription = "Equalizer", tint = if (eqEnabled || dspState.enabled) MaterialTheme.colorScheme.primary else Color.White)
+                        }
+
+                        // Three-dots (More) button — always visible at the end of the top bar
                         Box {
-                            IconButton(onClick = { showMoreMenu = true }) { Icon(Icons.Default.MoreVert, contentDescription = "More", tint = Color.White) }
+                            IconButton(onClick = { showMoreMenu = true }) {
+                                Icon(Icons.Default.MoreVert, contentDescription = "More", tint = Color.White)
+                            }
                             DropdownMenu(expanded = showMoreMenu, onDismissRequest = { showMoreMenu = false }) {
                                 if (!video.isAudio) {
                                     DropdownMenuItem(
@@ -992,7 +953,53 @@ fun PlayerScreen(
                                         text = { Text(if (nightComfortEnabled) (if (isFa) "حالت شب (محافظ چشم): روشن" else "Night Comfort: ON") else (if (isFa) "حالت شب (محافظ چشم): خاموش" else "Night Comfort: OFF")) },
                                         onClick = { nightComfortEnabled = !nightComfortEnabled; showMoreMenu = false }
                                     )
+                                    DropdownMenuItem(
+                                        leadingIcon = { Icon(Icons.Default.Tune, contentDescription = null) },
+                                        text = { Text(if (isFa) "فیلتر و تنظیم تصویر" else "Image Filters") },
+                                        onClick = { showMoreMenu = false; showFilterDialog = true }
+                                    )
+                                    DropdownMenuItem(
+                                        leadingIcon = { Icon(Icons.Default.CameraAlt, contentDescription = null) },
+                                        text = { Text(if (isFa) "اسکرین‌شات" else "Screenshot") },
+                                        onClick = {
+                                            showMoreMenu = false
+                                            val pos = controller?.currentPosition ?: 0L
+                                            scope.launch {
+                                                val ok = FrameCaptureHelper.saveFrameScreenshot(context, video.uri, pos)
+                                                Toast.makeText(context, if (ok) (if (isFa) "اسکرین‌شات ذخیره شد" else "Screenshot saved") else (if (isFa) "خطا در ذخیره" else "Failed"), Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
+                                    )
                                 }
+                                if (audioTrackGroups.isNotEmpty()) {
+                                    DropdownMenuItem(
+                                        leadingIcon = { Icon(Icons.Default.AudioFile, contentDescription = null) },
+                                        text = { Text(if (isFa) "انتخاب تراک صدا" else "Audio Tracks") },
+                                        onClick = { showMoreMenu = false; showAudioTrackMenu = true }
+                                    )
+                                }
+                                DropdownMenuItem(
+                                    leadingIcon = { Icon(Icons.Default.Headphones, contentDescription = null) },
+                                    text = { Text(if (backgroundPlayEnabled) (if (isFa) "پخش پس‌زمینه: روشن" else "Background Play: ON") else (if (isFa) "پخش پس‌زمینه: خاموش" else "Background Play: OFF")) },
+                                    onClick = {
+                                        backgroundPlayEnabled = !backgroundPlayEnabled
+                                        if (persistSettings) PlaybackPrefs.saveBackgroundPlay(context, backgroundPlayEnabled)
+                                        showMoreMenu = false
+                                        Toast.makeText(context, if (backgroundPlayEnabled) (if (isFa) "پخش پس‌زمینه فعال" else "Background ON") else (if (isFa) "پخش پس‌زمینه غیرفعال" else "Background OFF"), Toast.LENGTH_SHORT).show()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    leadingIcon = { Icon(Icons.Default.Mic, contentDescription = null) },
+                                    text = { Text(if (isFa) "کنترل صوتی" else "Voice Control") },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                                            triggerVoiceControl()
+                                        } else {
+                                            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                        }
+                                    }
+                                )
                                 DropdownMenuItem(
                                     leadingIcon = { Icon(Icons.Default.Bedtime, contentDescription = null) },
                                     text = { Text(if (sleepTimerRunning) "${if (isFa) "تایمر خواب" else "Sleep"} (${SleepTimerManager.formatRemaining()})" else (if (isFa) "تایمر خواب" else "Sleep Timer")) },
@@ -1064,6 +1071,25 @@ fun PlayerScreen(
                                     text = { Text(if (isFa) "قفل کنترل‌ها" else "Lock Controls") },
                                     onClick = { showMoreMenu = false; isLocked = true }
                                 )
+                            }
+
+                            // Audio tracks submenu anchored to the same corner
+                            DropdownMenu(expanded = showAudioTrackMenu, onDismissRequest = { showAudioTrackMenu = false }) {
+                                audioTrackGroups.forEachIndexed { gIdx, group ->
+                                    for (tIdx in 0 until group.length) {
+                                        val fmt = group.getTrackFormat(tIdx)
+                                        val label = fmt.label ?: fmt.language ?: "Track ${gIdx + 1}"
+                                        DropdownMenuItem(text = { Text(label) }, onClick = {
+                                            controller?.let { p ->
+                                                p.trackSelectionParameters = p.trackSelectionParameters
+                                                    .buildUpon()
+                                                    .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, listOf(tIdx)))
+                                                    .build()
+                                            }
+                                            showAudioTrackMenu = false
+                                        })
+                                    }
+                                }
                             }
                         }
                     }
