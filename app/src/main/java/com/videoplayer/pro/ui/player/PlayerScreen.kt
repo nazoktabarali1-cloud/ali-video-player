@@ -56,6 +56,7 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BrightnessHigh
 import androidx.compose.material.icons.filled.CameraAlt
@@ -65,11 +66,13 @@ import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.NightsStay
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.PlayArrow
@@ -167,7 +170,6 @@ import com.videoplayer.pro.data.SilenceDetectorHelper
 import com.videoplayer.pro.data.SleepTimerManager
 import com.videoplayer.pro.data.SmartAutoSkipManager
 import com.videoplayer.pro.data.SmartBatterySaverMonitor
-import com.videoplayer.pro.data.SubtitleConverterHelper
 import com.videoplayer.pro.data.SubtitleDelayHelper
 import com.videoplayer.pro.data.SubtitleDownloadHelper
 import com.videoplayer.pro.data.SubtitleFontHelper
@@ -204,6 +206,7 @@ fun PlayerScreen(
     val focusRequester = remember { FocusRequester() }
 
     val serviceAudioSessionId by PlaybackService.audioSessionId.collectAsState()
+    val videoStats by PlaybackService.videoStats.collectAsState()
     val sleepTimerRunning by SleepTimerManager.isRunning.collectAsState()
     val sleepRemainingSec by SleepTimerManager.remainingSeconds.collectAsState()
     var persistSettings by remember { mutableStateOf(PlaybackPrefs.isPersistPlayerSettings(context)) }
@@ -230,6 +233,12 @@ fun PlayerScreen(
     }
     var isLandscape by remember { mutableStateOf(false) }
     var errorText by remember { mutableStateOf<String?>(null) }
+
+    // 4K Performance Mode, Live Stats HUD, Night Comfort, Hold-for-2x
+    var performanceMode4K by remember { mutableStateOf(true) }
+    var showStatsHud by remember { mutableStateOf(false) }
+    var nightComfortEnabled by remember { mutableStateOf(false) }
+    var isTempFastForward by remember { mutableStateOf(false) }
 
     var videoRotation by remember { mutableFloatStateOf(0f) }
     var videoScale by remember { mutableFloatStateOf(1f) }
@@ -297,7 +306,7 @@ fun PlayerScreen(
     var equalizerInstance by remember { mutableStateOf<Equalizer?>(null) }
     var dspState by remember { mutableStateOf(AudioEffectsProManager.loadState(context)) }
 
-    // New Connected Tools
+    // Connected Tools
     var showMoreMenu by remember { mutableStateOf(false) }
     var showSleepDialog by remember { mutableStateOf(false) }
     var showBookmarkDialog by remember { mutableStateOf(false) }
@@ -429,7 +438,6 @@ fun PlayerScreen(
         }
     }
 
-    // Motion gesture sensor listener
     DisposableEffect(motionEnabled, controller) {
         if (!motionEnabled) return@DisposableEffect onDispose {}
         val motionController = MotionGestureController(context) { action ->
@@ -564,18 +572,20 @@ fun PlayerScreen(
         }
     }
 
-    // Periodic progress, A-B repeat, Smart Auto-Skip & History stats
-    LaunchedEffect(controller, isPlaying, isSeeking, pointAMs, pointBMs) {
+    // Throttled progress updates (500ms when controls hidden, 250ms when visible)
+    LaunchedEffect(controller, isPlaying, isSeeking, showControls, pointAMs, pointBMs) {
         val player = controller ?: return@LaunchedEffect
         val skipRule = SmartAutoSkipManager.findMatchingRule(context, video.title, video.folderName)
         var tick = 0
         while (true) {
             if (!isSeeking) {
                 val pos = player.currentPosition.coerceAtLeast(0L)
-                currentPos = pos
                 val dur = player.duration
-                if (dur > 0) totalDuration = dur
-                sliderPos = if (totalDuration > 0) pos.toFloat() / totalDuration.toFloat() else 0f
+                if (dur > 0 && dur != totalDuration) totalDuration = dur
+                if (showControls || pointAMs != null || skipRule != null) {
+                    currentPos = pos
+                    sliderPos = if (totalDuration > 0) pos.toFloat() / totalDuration.toFloat() else 0f
+                }
 
                 val a = pointAMs
                 val b = pointBMs
@@ -595,13 +605,13 @@ fun PlayerScreen(
                 }
             }
             tick++
-            if (tick % 10 == 0 && totalDuration > 0) {
+            if (tick % 8 == 0 && totalDuration > 0) {
                 PlaybackPrefs.savePosition(context, video.uri.toString(), player.currentPosition, totalDuration)
                 if (isPlaying) {
                     WatchHistoryStorage.recordPlayback(context, video.uri.toString(), video.title, player.currentPosition, totalDuration, video.isAudio, watchedDeltaMs = 2_000L)
                 }
             }
-            delay(200L)
+            delay(if (showControls) 250L else 500L)
         }
     }
 
@@ -644,7 +654,7 @@ fun PlayerScreen(
                 }
             }
             .onSizeChanged { viewSize = it }
-            .pointerInput(isLocked, viewSize, controller) {
+            .pointerInput(isLocked, viewSize, controller, speed) {
                 detectTapGestures(
                     onTap = { showControls = !showControls },
                     onDoubleTap = { offset ->
@@ -659,6 +669,20 @@ fun PlayerScreen(
                             player.seekTo(if (totalDuration > 0) target.coerceAtMost(totalDuration) else target)
                             gestureHudKind = "seek"
                             gestureHudText = "+10s"
+                        }
+                    },
+                    onLongPress = {
+                        if (!isLocked) {
+                            val p = controller ?: return@detectTapGestures
+                            isTempFastForward = true
+                            p.setPlaybackSpeed(2.0f)
+                        }
+                    },
+                    onPress = {
+                        tryAwaitRelease()
+                        if (isTempFastForward) {
+                            isTempFastForward = false
+                            controller?.setPlaybackSpeed(speed)
                         }
                     }
                 )
@@ -752,40 +776,74 @@ fun PlayerScreen(
                 }
             }
         } else {
-            AndroidView(
-                factory = { ctx ->
-                    PlayerView(ctx).apply {
-                        useController = false
-                        player = controller
-                        resizeMode = resizeModes[resizeModeIndex].first
-                        subtitleView?.setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, subtitleSizeSp)
-                    }
-                },
-                update = { view ->
-                    if (view.player !== controller) view.player = controller
-                    view.resizeMode = resizeModes[resizeModeIndex].first
-                    view.subtitleView?.setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, subtitleSizeSp)
-                    val tf = customTypeface
-                    if (tf != null) {
-                        view.subtitleView?.setStyle(
-                            CaptionStyleCompat(
-                                android.graphics.Color.WHITE,
-                                android.graphics.Color.argb(140, 0, 0, 0),
-                                android.graphics.Color.TRANSPARENT,
-                                CaptionStyleCompat.EDGE_TYPE_OUTLINE,
-                                android.graphics.Color.BLACK,
-                                tf
-                            )
-                        )
-                    }
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        val matrix = buildColorMatrix(filterPreset, contrastValue, saturationValue, brightnessOffset)
-                        val isDefault = filterPreset == VideoFilterPreset.NORMAL && abs(contrastValue - 1f) < 0.01f && abs(saturationValue - 1f) < 0.01f && abs(brightnessOffset) < 1f
-                        view.setRenderEffect(if (isDefault) null else RenderEffect.createColorFilterEffect(ColorMatrixColorFilter(matrix)))
-                    }
-                },
-                modifier = Modifier.fillMaxSize().graphicsLayer(scaleX = videoScale, scaleY = videoScale, rotationZ = videoRotation)
+            // Isolated Video Surface: avoids recomposing on seekbar ticks for smooth 4K playback
+            VideoSurfaceLayer(
+                controller = controller,
+                resizeMode = resizeModes[resizeModeIndex].first,
+                subtitleSizeSp = subtitleSizeSp,
+                customTypeface = customTypeface,
+                performanceMode4K = performanceMode4K,
+                filterPreset = filterPreset,
+                contrastValue = contrastValue,
+                saturationValue = saturationValue,
+                brightnessOffset = brightnessOffset,
+                videoScale = videoScale,
+                videoRotation = videoRotation
             )
+        }
+
+        // Lightweight Eye-Comfort / Night Warmth Overlay (zero GPU filter overhead on 4K)
+        if (nightComfortEnabled && !video.isAudio) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0x2EFF9E40))
+            )
+        }
+
+        // Hold-for-2x Speed Indicator
+        if (isTempFastForward) {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Text(
+                    text = "2.0x >>",
+                    color = Color.White,
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .systemBarsPadding()
+                        .padding(top = 56.dp)
+                        .background(Color.Black.copy(alpha = 0.75f), RoundedCornerShape(16.dp))
+                        .padding(horizontal = 14.dp, vertical = 6.dp)
+                )
+            }
+        }
+
+        // Live 4K Stats for Nerds HUD
+        if (showStatsHud && !video.isAudio) {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .systemBarsPadding()
+                        .padding(start = 12.dp, top = 62.dp)
+                        .background(Color.Black.copy(alpha = 0.74f), RoundedCornerShape(10.dp))
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    val fpsText = if (videoStats.frameRate > 0f) "%.1f fps".format(Locale.US, videoStats.frameRate) else "-"
+                    val bitrateText = if (videoStats.bitrateKbps > 0) "${videoStats.bitrateKbps} kbps" else "-"
+                    Text("4K Mode: ${if (performanceMode4K) "ON (HWC)" else "OFF"}", color = Color(0xFF4ADE80), style = MaterialTheme.typography.labelSmall)
+                    Text("Res: ${videoStats.width}x${videoStats.height} • $fpsText", color = Color.White, style = MaterialTheme.typography.labelSmall)
+                    Text("Codec: ${videoStats.videoCodec} / ${videoStats.audioCodec}", color = Color.White, style = MaterialTheme.typography.labelSmall)
+                    Text("Bitrate: $bitrateText", color = Color.White, style = MaterialTheme.typography.labelSmall)
+                    Text("Decoder: ${videoStats.decoderName}", color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        "Dropped Frames: ${videoStats.droppedFrames}",
+                        color = if (videoStats.droppedFrames > 10) Color(0xFFFB7185) else Color(0xFF4ADE80),
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                }
+            }
         }
 
         if (isBuffering && errorText == null) {
@@ -831,7 +889,6 @@ fun PlayerScreen(
                         IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White) }
                         Text(text = video.title, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
 
-                        // Voice Control
                         IconButton(onClick = {
                             if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                                 triggerVoiceControl()
@@ -870,7 +927,7 @@ fun PlayerScreen(
 
                         if (!video.isAudio) {
                             IconButton(onClick = { showFilterDialog = true }) {
-                                Icon(Icons.Default.Tune, contentDescription = "Filters", tint = if (filterPreset != VideoFilterPreset.NORMAL || abs(contrastValue - 1f) > 0.01f || abs(saturationValue - 1f) > 0.01f || abs(brightnessOffset) > 1f) MaterialTheme.colorScheme.primary else Color.White)
+                                Icon(Icons.Default.Tune, contentDescription = "Filters", tint = if (!performanceMode4K && (filterPreset != VideoFilterPreset.NORMAL || abs(contrastValue - 1f) > 0.01f || abs(saturationValue - 1f) > 0.01f || abs(brightnessOffset) > 1f)) MaterialTheme.colorScheme.primary else Color.White)
                             }
                         }
 
@@ -908,10 +965,34 @@ fun PlayerScreen(
                             }
                         }
 
-                        // More Tools Menu (Sleep Timer, Bookmarks, Motion, Wi-Fi Share, Silence, Waveform, PiP, Lock)
+                        // More Tools Menu (4K Boost, Live Stats, Night Comfort, Sleep, Bookmarks, Motion, Silence, Waveform, Wi-Fi, PiP, Lock)
                         Box {
                             IconButton(onClick = { showMoreMenu = true }) { Icon(Icons.Default.MoreVert, contentDescription = "More", tint = Color.White) }
                             DropdownMenu(expanded = showMoreMenu, onDismissRequest = { showMoreMenu = false }) {
+                                if (!video.isAudio) {
+                                    DropdownMenuItem(
+                                        leadingIcon = { Icon(Icons.Default.Bolt, contentDescription = null) },
+                                        text = { Text(if (performanceMode4K) (if (isFa) "حالت روان 4K: روشن" else "4K Smooth Mode: ON") else (if (isFa) "حالت روان 4K: خاموش" else "4K Smooth Mode: OFF")) },
+                                        onClick = {
+                                            performanceMode4K = !performanceMode4K
+                                            if (performanceMode4K) {
+                                                videoScale = 1f
+                                                videoRotation = 0f
+                                            }
+                                            showMoreMenu = false
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        leadingIcon = { Icon(Icons.Default.Insights, contentDescription = null) },
+                                        text = { Text(if (showStatsHud) (if (isFa) "مخفی کردن آمار زنده 4K" else "Hide Stats for Nerds") else (if (isFa) "آمار زنده 4K (FPS/Drop)" else "Stats for Nerds")) },
+                                        onClick = { showStatsHud = !showStatsHud; showMoreMenu = false }
+                                    )
+                                    DropdownMenuItem(
+                                        leadingIcon = { Icon(Icons.Default.NightsStay, contentDescription = null) },
+                                        text = { Text(if (nightComfortEnabled) (if (isFa) "حالت شب (محافظ چشم): روشن" else "Night Comfort: ON") else (if (isFa) "حالت شب (محافظ چشم): خاموش" else "Night Comfort: OFF")) },
+                                        onClick = { nightComfortEnabled = !nightComfortEnabled; showMoreMenu = false }
+                                    )
+                                }
                                 DropdownMenuItem(
                                     leadingIcon = { Icon(Icons.Default.Bedtime, contentDescription = null) },
                                     text = { Text(if (sleepTimerRunning) "${if (isFa) "تایمر خواب" else "Sleep"} (${SleepTimerManager.formatRemaining()})" else (if (isFa) "تایمر خواب" else "Sleep Timer")) },
@@ -987,7 +1068,6 @@ fun PlayerScreen(
                         }
                     }
 
-                    // Active Wi-Fi Stream Banner
                     localStreamUrl?.let { url ->
                         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                             Text(
@@ -1057,8 +1137,14 @@ fun PlayerScreen(
                                 }
                             }
                             if (!video.isAudio) {
-                                IconButton(onClick = { videoScale = when { videoScale < 1.2f -> 1.5f; videoScale < 1.8f -> 2.0f; else -> 1.0f } }) { Icon(Icons.Default.ZoomIn, contentDescription = "Zoom", tint = if (videoScale > 1.0f) MaterialTheme.colorScheme.primary else Color.White) }
-                                IconButton(onClick = { videoRotation = (videoRotation + 90f) % 360f }) { Icon(Icons.Default.RotateRight, contentDescription = "Rotate", tint = if (videoRotation != 0f) MaterialTheme.colorScheme.primary else Color.White) }
+                                IconButton(onClick = {
+                                    performanceMode4K = false
+                                    videoScale = when { videoScale < 1.2f -> 1.5f; videoScale < 1.8f -> 2.0f; else -> 1.0f }
+                                }) { Icon(Icons.Default.ZoomIn, contentDescription = "Zoom", tint = if (videoScale > 1.0f) MaterialTheme.colorScheme.primary else Color.White) }
+                                IconButton(onClick = {
+                                    performanceMode4K = false
+                                    videoRotation = (videoRotation + 90f) % 360f
+                                }) { Icon(Icons.Default.RotateRight, contentDescription = "Rotate", tint = if (videoRotation != 0f) MaterialTheme.colorScheme.primary else Color.White) }
                                 IconButton(onClick = { resizeModeIndex = (resizeModeIndex + 1) % resizeModes.size; if (persistSettings) PlaybackPrefs.saveResizeModeIndex(context, resizeModeIndex) }) { Icon(Icons.Default.AspectRatio, contentDescription = "Aspect Ratio", tint = if (resizeModeIndex != 0) MaterialTheme.colorScheme.primary else Color.White) }
                                 IconButton(onClick = { isLandscape = !isLandscape; activity?.requestedOrientation = if (isLandscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT }) { Icon(if (isLandscape) Icons.Default.FullscreenExit else Icons.Default.Fullscreen, contentDescription = "Fullscreen", tint = Color.White) }
                             }
@@ -1184,6 +1270,14 @@ fun PlayerScreen(
             title = { Text(if (isFa) "تنظیمات و فیلتر تصویر" else "Image Filters & Adjustments") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (performanceMode4K) {
+                        Text(
+                            if (isFa) "حالت روان 4K فعال است؛ با تغییر هر فیلتر، این حالت موقتاً خاموش می‌شود."
+                            else "4K Smooth Mode is ON; changing filters will disable it.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
                     if (advice.disableHeavyFilters) {
                         Text(
                             if (isFa) "هشدار باتری/دما (${advice.batteryPercent}%): برای مصرف کمتر، فیلترها را عادی بگذارید."
@@ -1194,15 +1288,15 @@ fun PlayerScreen(
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         VideoFilterPreset.entries.forEach { preset ->
-                            FilterChip(selected = filterPreset == preset, onClick = { filterPreset = preset; if (persistSettings) PlaybackPrefs.saveVideoFilters(context, preset, contrastValue, saturationValue, brightnessOffset) }, label = { Text(when (preset) { VideoFilterPreset.NORMAL -> if (isFa) "عادی" else "Normal"; VideoFilterPreset.GRAYSCALE -> if (isFa) "سیاه‌سفید" else "B&W"; VideoFilterPreset.WARM -> if (isFa) "گرم" else "Warm"; VideoFilterPreset.COOL -> if (isFa) "سرد" else "Cool" }) })
+                            FilterChip(selected = filterPreset == preset, onClick = { performanceMode4K = false; filterPreset = preset; if (persistSettings) PlaybackPrefs.saveVideoFilters(context, preset, contrastValue, saturationValue, brightnessOffset) }, label = { Text(when (preset) { VideoFilterPreset.NORMAL -> if (isFa) "عادی" else "Normal"; VideoFilterPreset.GRAYSCALE -> if (isFa) "سیاه‌سفید" else "B&W"; VideoFilterPreset.WARM -> if (isFa) "گرم" else "Warm"; VideoFilterPreset.COOL -> if (isFa) "سرد" else "Cool" }) })
                         }
                     }
                     Text("${if (isFa) "روشنایی" else "Brightness"}: ${brightnessOffset.toInt()}")
-                    Slider(value = brightnessOffset, onValueChange = { brightnessOffset = it; if (persistSettings) PlaybackPrefs.saveVideoFilters(context, filterPreset, contrastValue, saturationValue, it) }, valueRange = -80f..80f)
+                    Slider(value = brightnessOffset, onValueChange = { performanceMode4K = false; brightnessOffset = it; if (persistSettings) PlaybackPrefs.saveVideoFilters(context, filterPreset, contrastValue, saturationValue, it) }, valueRange = -80f..80f)
                     Text("${if (isFa) "کنتراست" else "Contrast"}: ${"%.2f".format(contrastValue)}")
-                    Slider(value = contrastValue, onValueChange = { contrastValue = it; if (persistSettings) PlaybackPrefs.saveVideoFilters(context, filterPreset, it, saturationValue, brightnessOffset) }, valueRange = 0.5f..2.0f)
+                    Slider(value = contrastValue, onValueChange = { performanceMode4K = false; contrastValue = it; if (persistSettings) PlaybackPrefs.saveVideoFilters(context, filterPreset, it, saturationValue, brightnessOffset) }, valueRange = 0.5f..2.0f)
                     Text("${if (isFa) "اشباع رنگ" else "Saturation"}: ${"%.2f".format(saturationValue)}")
-                    Slider(value = saturationValue, onValueChange = { saturationValue = it; if (persistSettings) PlaybackPrefs.saveVideoFilters(context, filterPreset, contrastValue, it, brightnessOffset) }, valueRange = 0f..2.0f)
+                    Slider(value = saturationValue, onValueChange = { performanceMode4K = false; saturationValue = it; if (persistSettings) PlaybackPrefs.saveVideoFilters(context, filterPreset, contrastValue, it, brightnessOffset) }, valueRange = 0f..2.0f)
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(selected = persistSettings, onClick = { persistSettings = true; PlaybackPrefs.setPersistPlayerSettings(context, true); PlaybackPrefs.saveVideoFilters(context, filterPreset, contrastValue, saturationValue, brightnessOffset) }, label = { Text(if (isFa) "همیشه ذخیره شود" else "Always Save") })
                         FilterChip(selected = !persistSettings, onClick = { persistSettings = false; PlaybackPrefs.setPersistPlayerSettings(context, false) }, label = { Text(if (isFa) "فقط این بار" else "Once") })
@@ -1210,7 +1304,7 @@ fun PlayerScreen(
                 }
             },
             confirmButton = { TextButton(onClick = { if (persistSettings) PlaybackPrefs.saveVideoFilters(context, filterPreset, contrastValue, saturationValue, brightnessOffset); showFilterDialog = false }) { Text(if (isFa) "تایید" else "Done") } },
-            dismissButton = { TextButton(onClick = { filterPreset = VideoFilterPreset.NORMAL; contrastValue = 1f; saturationValue = 1f; brightnessOffset = 0f; if (persistSettings) PlaybackPrefs.saveVideoFilters(context, filterPreset, contrastValue, saturationValue, brightnessOffset) }) { Text(if (isFa) "بازنشانی" else "Reset") } }
+            dismissButton = { TextButton(onClick = { filterPreset = VideoFilterPreset.NORMAL; contrastValue = 1f; saturationValue = 1f; brightnessOffset = 0f; performanceMode4K = true; if (persistSettings) PlaybackPrefs.saveVideoFilters(context, filterPreset, contrastValue, saturationValue, brightnessOffset) }) { Text(if (isFa) "بازنشانی" else "Reset") } }
         )
     }
 
@@ -1264,6 +1358,81 @@ fun PlayerScreen(
             }
         )
     }
+}
+
+@OptIn(UnstableApi::class)
+@Composable
+private fun VideoSurfaceLayer(
+    controller: MediaController?,
+    resizeMode: Int,
+    subtitleSizeSp: Float,
+    customTypeface: Typeface?,
+    performanceMode4K: Boolean,
+    filterPreset: VideoFilterPreset,
+    contrastValue: Float,
+    saturationValue: Float,
+    brightnessOffset: Float,
+    videoScale: Float,
+    videoRotation: Float
+) {
+    val needsTransform = !performanceMode4K && (abs(videoScale - 1f) > 0.01f || abs(videoRotation) > 0.01f)
+    val surfaceModifier = if (needsTransform) {
+        Modifier
+            .fillMaxSize()
+            .graphicsLayer(
+                scaleX = videoScale,
+                scaleY = videoScale,
+                rotationZ = videoRotation
+            )
+    } else {
+        Modifier.fillMaxSize()
+    }
+
+    AndroidView(
+        factory = { ctx ->
+            PlayerView(ctx).apply {
+                useController = false
+                keepScreenOn = true
+                player = controller
+                this.resizeMode = resizeMode
+                subtitleView?.setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, subtitleSizeSp)
+            }
+        },
+        update = { view ->
+            if (view.player !== controller) view.player = controller
+            if (view.resizeMode != resizeMode) view.resizeMode = resizeMode
+            view.subtitleView?.setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, subtitleSizeSp)
+            if (customTypeface != null) {
+                view.subtitleView?.setStyle(
+                    CaptionStyleCompat(
+                        android.graphics.Color.WHITE,
+                        android.graphics.Color.argb(140, 0, 0, 0),
+                        android.graphics.Color.TRANSPARENT,
+                        CaptionStyleCompat.EDGE_TYPE_OUTLINE,
+                        android.graphics.Color.BLACK,
+                        customTypeface
+                    )
+                )
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val isDefault = performanceMode4K || (
+                    filterPreset == VideoFilterPreset.NORMAL &&
+                        abs(contrastValue - 1f) < 0.01f &&
+                        abs(saturationValue - 1f) < 0.01f &&
+                        abs(brightnessOffset) < 1f
+                    )
+                view.setRenderEffect(
+                    if (isDefault) null
+                    else RenderEffect.createColorFilterEffect(
+                        ColorMatrixColorFilter(
+                            buildColorMatrix(filterPreset, contrastValue, saturationValue, brightnessOffset)
+                        )
+                    )
+                )
+            }
+        },
+        modifier = surfaceModifier
+    )
 }
 
 private fun buildColorMatrix(preset: VideoFilterPreset, contrast: Float, saturation: Float, brightness: Float): ColorMatrix {
