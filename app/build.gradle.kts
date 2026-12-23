@@ -12,8 +12,8 @@ android {
         applicationId = "com.videoplayer.pro"
         minSdk = 24
         targetSdk = 35
-        versionCode = 13
-        versionName = "1.12.0"
+        versionCode = 16
+        versionName = "1.15.0"
 
         vectorDrawables {
             useSupportLibrary = true
