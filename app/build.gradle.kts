@@ -12,8 +12,8 @@ android {
         applicationId = "com.videoplayer.pro"
         minSdk = 24
         targetSdk = 35
-        versionCode = 16
-        versionName = "1.15.0"
+        versionCode = 17
+        versionName = "1.16.0"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -103,4 +103,7 @@ dependencies {
     implementation("androidx.media3:media3-session:$media3Version")
     implementation("androidx.media3:media3-ui:$media3Version")
     implementation("androidx.media3:media3-common:$media3Version")
+
+    // Heavy Native 4K Playback Engine (LibVLC + FFmpeg + MediaCodec NDK)
+    implementation("org.videolan.android:libvlc-all:3.6.0")
 }
