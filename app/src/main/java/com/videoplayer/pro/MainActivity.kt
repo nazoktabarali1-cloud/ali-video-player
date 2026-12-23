@@ -39,6 +39,7 @@ import com.videoplayer.pro.model.VideoItem
 import com.videoplayer.pro.ui.home.HomeScreen
 import com.videoplayer.pro.ui.player.DualPlayerScreen
 import com.videoplayer.pro.ui.player.PlayerScreen
+import com.videoplayer.pro.ui.player.VlcPlayerScreen
 import com.videoplayer.pro.ui.theme.VideoPlayerTheme
 import kotlinx.coroutines.launch
 
@@ -76,6 +77,7 @@ class MainActivity : ComponentActivity() {
             var audios by remember { mutableStateOf<List<VideoItem>>(emptyList()) }
             var activeVideo by remember { mutableStateOf<VideoItem?>(null) }
             var activePlaylist by remember { mutableStateOf<List<VideoItem>>(emptyList()) }
+            var useVlcEngineForSession by remember { mutableStateOf(true) }
             var showDualPlay by remember { mutableStateOf(false) }
             var hasPermission by remember { mutableStateOf(checkAllPermissions()) }
 
@@ -108,6 +110,7 @@ class MainActivity : ComponentActivity() {
                         dateAddedSec = System.currentTimeMillis() / 1000L,
                         folderName = "Local"
                     )
+                    useVlcEngineForSession = true
                     activePlaylist = listOf(picked)
                     activeVideo = picked
                 }
@@ -128,6 +131,16 @@ class MainActivity : ComponentActivity() {
                         DualPlayerScreen(
                             language = language,
                             onBack = { showDualPlay = false }
+                        )
+                    }
+                    current != null && !current.isAudio && useVlcEngineForSession -> {
+                        VlcPlayerScreen(
+                            video = current,
+                            playlist = activePlaylist.ifEmpty { listOf(current) },
+                            language = language,
+                            onSelectVideo = { next -> activeVideo = next },
+                            onSwitchToExoPlayer = { useVlcEngineForSession = false },
+                            onBack = { activeVideo = null }
                         )
                     }
                     current != null -> {
@@ -178,6 +191,7 @@ class MainActivity : ComponentActivity() {
                             onPickFile = { filePickerLauncher.launch(arrayOf("video/*", "audio/*")) },
                             onOpenDualPlay = { showDualPlay = true },
                             onPlayVideo = { item, queue ->
+                                useVlcEngineForSession = !item.isAudio
                                 activePlaylist = queue
                                 activeVideo = item
                             }
