@@ -30,7 +30,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -80,6 +79,7 @@ import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.RotateRight
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
@@ -89,13 +89,9 @@ import androidx.compose.material.icons.filled.SubtitlesOff
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -162,10 +158,14 @@ import com.videoplayer.pro.data.AudioDspState
 import com.videoplayer.pro.data.AudioEffectsProManager
 import com.videoplayer.pro.data.FrameCaptureHelper
 import com.videoplayer.pro.data.LocalHttpStreamServer
+import com.videoplayer.pro.data.MediaShareHelper
 import com.videoplayer.pro.data.MotionAction
 import com.videoplayer.pro.data.MotionGestureController
+import com.videoplayer.pro.data.OrientationMode
 import com.videoplayer.pro.data.PlaybackPrefs
 import com.videoplayer.pro.data.PlaybackQueueManager
+import com.videoplayer.pro.data.QuickResumeHelper
+import com.videoplayer.pro.data.ScreenOrientationHelper
 import com.videoplayer.pro.data.SilenceDetectorHelper
 import com.videoplayer.pro.data.SleepTimerManager
 import com.videoplayer.pro.data.SmartAutoSkipManager
@@ -177,12 +177,17 @@ import com.videoplayer.pro.data.ThumbnailLoader
 import com.videoplayer.pro.data.VideoBookmarkStorage
 import com.videoplayer.pro.data.VoiceCommand
 import com.videoplayer.pro.data.VoiceCommandHelper
+import com.videoplayer.pro.data.VolumeBoosterHelper
 import com.videoplayer.pro.data.WatchHistoryStorage
 import com.videoplayer.pro.data.WaveformAnalyzer
 import com.videoplayer.pro.model.AppLanguage
 import com.videoplayer.pro.model.VideoFilterPreset
 import com.videoplayer.pro.model.VideoItem
 import com.videoplayer.pro.service.PlaybackService
+import com.videoplayer.pro.ui.components.GlassButton
+import com.videoplayer.pro.ui.components.GlassCard
+import com.videoplayer.pro.ui.components.GlassIconButton
+import com.videoplayer.pro.ui.components.GlassPillChip
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -225,36 +230,24 @@ fun PlayerScreen(
     var isPlaying by remember { mutableStateOf(true) }
     var isBuffering by remember { mutableStateOf(true) }
     var isMuted by remember { mutableStateOf(false) }
-    var isLooping by remember {
-        mutableStateOf(if (persistSettings) PlaybackPrefs.isLoopEnabled(context) else false)
-    }
-    var isShuffle by remember {
-        mutableStateOf(if (persistSettings) PlaybackPrefs.isShuffleEnabled(context) else false)
-    }
+    var isLooping by remember { mutableStateOf(if (persistSettings) PlaybackPrefs.isLoopEnabled(context) else false) }
+    var isShuffle by remember { mutableStateOf(if (persistSettings) PlaybackPrefs.isShuffleEnabled(context) else false) }
     var isLandscape by remember { mutableStateOf(false) }
     var errorText by remember { mutableStateOf<String?>(null) }
 
-    // 4K Performance Mode, Live Stats HUD, Night Comfort, Hold-for-2x
     var performanceMode4K by remember { mutableStateOf(true) }
     var showStatsHud by remember { mutableStateOf(false) }
     var nightComfortEnabled by remember { mutableStateOf(false) }
     var isTempFastForward by remember { mutableStateOf(false) }
+    var volumeBoostPercent by remember { mutableIntStateOf(0) }
 
     var videoRotation by remember { mutableFloatStateOf(0f) }
     var videoScale by remember { mutableFloatStateOf(1f) }
     var showFilterDialog by remember { mutableStateOf(false) }
-    var filterPreset by remember {
-        mutableStateOf(if (persistSettings) PlaybackPrefs.getFilterPreset(context) else VideoFilterPreset.NORMAL)
-    }
-    var contrastValue by remember {
-        mutableFloatStateOf(if (persistSettings) PlaybackPrefs.getContrast(context) else 1f)
-    }
-    var saturationValue by remember {
-        mutableFloatStateOf(if (persistSettings) PlaybackPrefs.getSaturation(context) else 1f)
-    }
-    var brightnessOffset by remember {
-        mutableFloatStateOf(if (persistSettings) PlaybackPrefs.getBrightnessOffset(context) else 0f)
-    }
+    var filterPreset by remember { mutableStateOf(if (persistSettings) PlaybackPrefs.getFilterPreset(context) else VideoFilterPreset.NORMAL) }
+    var contrastValue by remember { mutableFloatStateOf(if (persistSettings) PlaybackPrefs.getContrast(context) else 1f) }
+    var saturationValue by remember { mutableFloatStateOf(if (persistSettings) PlaybackPrefs.getSaturation(context) else 1f) }
+    var brightnessOffset by remember { mutableFloatStateOf(if (persistSettings) PlaybackPrefs.getBrightnessOffset(context) else 0f) }
 
     var pointAMs by remember(video.uri) { mutableStateOf<Long?>(null) }
     var pointBMs by remember(video.uri) { mutableStateOf<Long?>(null) }
@@ -264,9 +257,7 @@ fun PlayerScreen(
     var isSeeking by remember { mutableStateOf(false) }
     var sliderPos by remember { mutableFloatStateOf(0f) }
 
-    var speed by remember {
-        mutableFloatStateOf(if (persistSettings) PlaybackPrefs.getPlaybackSpeed(context) else 1f)
-    }
+    var speed by remember { mutableFloatStateOf(if (persistSettings) PlaybackPrefs.getPlaybackSpeed(context) else 1f) }
     var showSpeedMenu by remember { mutableStateOf(false) }
     val speeds = listOf(0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
 
@@ -276,12 +267,9 @@ fun PlayerScreen(
         AspectRatioFrameLayout.RESIZE_MODE_FILL to (if (isFa) "کشیدن" else "Fill")
     )
     var resizeModeIndex by remember {
-        mutableIntStateOf(
-            if (persistSettings) PlaybackPrefs.getResizeModeIndex(context).coerceIn(0, resizeModes.lastIndex) else 0
-        )
+        mutableIntStateOf(if (persistSettings) PlaybackPrefs.getResizeModeIndex(context).coerceIn(0, resizeModes.lastIndex) else 0)
     }
 
-    // Subtitles & Custom Font & Online Download
     var externalSubtitleUri by remember(video.uri) { mutableStateOf<Uri?>(null) }
     var subtitlesEnabled by remember { mutableStateOf(true) }
     var subtitleSizeSp by remember { mutableFloatStateOf(PlaybackPrefs.getSubtitleSize(context)) }
@@ -293,11 +281,8 @@ fun PlayerScreen(
     var showAudioTrackMenu by remember { mutableStateOf(false) }
     var currentTracks by remember { mutableStateOf(Tracks.EMPTY) }
 
-    // Equalizer & DSP Effects
     var showEqualizerDialog by remember { mutableStateOf(false) }
-    var eqEnabled by remember {
-        mutableStateOf(if (persistSettings) PlaybackPrefs.isEqEnabled(context) else false)
-    }
+    var eqEnabled by remember { mutableStateOf(if (persistSettings) PlaybackPrefs.isEqEnabled(context) else false) }
     var eqBandsCount by remember { mutableIntStateOf(0) }
     var eqMinLevel by remember { mutableIntStateOf(-1500) }
     var eqMaxLevel by remember { mutableIntStateOf(1500) }
@@ -306,7 +291,6 @@ fun PlayerScreen(
     var equalizerInstance by remember { mutableStateOf<Equalizer?>(null) }
     var dspState by remember { mutableStateOf(AudioEffectsProManager.loadState(context)) }
 
-    // Connected Tools
     var showMoreMenu by remember { mutableStateOf(false) }
     var showSleepDialog by remember { mutableStateOf(false) }
     var showBookmarkDialog by remember { mutableStateOf(false) }
@@ -328,11 +312,7 @@ fun PlayerScreen(
     var dragStartVolume by remember { mutableFloatStateOf(0.5f) }
 
     val subtitlePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-        if (uri != null) {
-            externalSubtitleUri = uri
-            subtitleDelayMs = 0L
-            subtitlesEnabled = true
-        }
+        if (uri != null) { externalSubtitleUri = uri; subtitleDelayMs = 0L; subtitlesEnabled = true }
     }
 
     val fontPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
@@ -353,35 +333,26 @@ fun PlayerScreen(
 
     fun playNext() {
         if (playlist.size <= 1) return
-        val nextItem = if (isShuffle) {
-            playlist.filterNot { it.id == video.id && it.uri == video.uri }.randomOrNull()
-        } else if (currentIndex in playlist.indices && currentIndex + 1 < playlist.size) {
-            playlist[currentIndex + 1]
-        } else {
-            playlist.first()
-        }
+        val nextItem = if (isShuffle) playlist.filterNot { it.id == video.id && it.uri == video.uri }.randomOrNull()
+        else if (currentIndex in playlist.indices && currentIndex + 1 < playlist.size) playlist[currentIndex + 1]
+        else playlist.first()
         if (nextItem != null) onSelectVideo(nextItem)
     }
 
     fun playPrevious() {
         if (playlist.size <= 1) return
-        val prevItem = if (isShuffle) {
-            playlist.filterNot { it.id == video.id && it.uri == video.uri }.randomOrNull()
-        } else if (currentIndex > 0) {
-            playlist[currentIndex - 1]
-        } else {
-            playlist.last()
-        }
+        val prevItem = if (isShuffle) playlist.filterNot { it.id == video.id && it.uri == video.uri }.randomOrNull()
+        else if (currentIndex > 0) playlist[currentIndex - 1]
+        else playlist.last()
         if (prevItem != null) onSelectVideo(prevItem)
     }
 
     fun triggerVoiceControl() {
         activeSpeechRecognizer?.destroy()
-        val langTag = if (isFa) "fa-IR" else "en-US"
         Toast.makeText(context, if (isFa) "در حال گوش دادن..." else "Listening...", Toast.LENGTH_SHORT).show()
         activeSpeechRecognizer = VoiceCommandHelper.startListening(
             context = context,
-            languageTag = langTag,
+            languageTag = if (isFa) "fa-IR" else "en-US",
             onResult = { cmd, spoken ->
                 val p = controller
                 when (cmd) {
@@ -398,9 +369,7 @@ fun PlayerScreen(
                 gestureHudKind = "seek"
                 gestureHudText = spoken.ifBlank { cmd.name }
             },
-            onError = { err ->
-                Toast.makeText(context, err, Toast.LENGTH_SHORT).show()
-            }
+            onError = { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }
         )
     }
 
@@ -427,9 +396,7 @@ fun PlayerScreen(
                 val restored = savedLevels.getOrNull(i)?.coerceIn(eqMinLevel.toFloat(), eqMaxLevel.toFloat())
                 val levelValue = restored ?: eq.getBandLevel(i.toShort()).toFloat()
                 eqBandLevels.add(levelValue)
-                if (restored != null) {
-                    runCatching { eq.setBandLevel(i.toShort(), levelValue.toInt().toShort()) }
-                }
+                if (restored != null) runCatching { eq.setBandLevel(i.toShort(), levelValue.toInt().toShort()) }
                 val hz = eq.getCenterFreq(i.toShort()) / 1000
                 eqBandFreqs.add(if (hz >= 1000) "${hz / 1000}kHz" else "${hz}Hz")
             }
@@ -453,16 +420,10 @@ fun PlayerScreen(
     }
 
     LaunchedEffect(video.uri, video.isAudio) {
-        albumArt = if (video.isAudio) {
-            ThumbnailLoader.loadThumbnail(context, video.uri, true, 512)
-        } else {
-            null
-        }
+        albumArt = if (video.isAudio) ThumbnailLoader.loadThumbnail(context, video.uri, true, 512) else null
     }
 
-    LaunchedEffect(Unit) {
-        runCatching { focusRequester.requestFocus() }
-    }
+    LaunchedEffect(Unit) { runCatching { focusRequester.requestFocus() } }
 
     DisposableEffect(Unit) {
         activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -472,8 +433,11 @@ fun PlayerScreen(
         onDispose {
             val activeController = controller
             if (activeController != null) {
-                PlaybackPrefs.savePosition(context, video.uri.toString(), activeController.currentPosition, activeController.duration.coerceAtLeast(totalDuration))
-                WatchHistoryStorage.recordPlayback(context, video.uri.toString(), video.title, activeController.currentPosition, activeController.duration.coerceAtLeast(totalDuration), video.isAudio, watchedDeltaMs = 0L)
+                val pos = activeController.currentPosition
+                val dur = activeController.duration.coerceAtLeast(totalDuration)
+                PlaybackPrefs.savePosition(context, video.uri.toString(), pos, dur)
+                QuickResumeHelper.saveLastPlayed(context, video.uri.toString(), video.title, pos, dur, video.isAudio)
+                WatchHistoryStorage.recordPlayback(context, video.uri.toString(), video.title, pos, dur, video.isAudio, watchedDeltaMs = 0L)
                 if (!backgroundPlayEnabled) activeController.pause()
             }
             runCatching { localStreamServer?.stop() }
@@ -481,10 +445,11 @@ fun PlayerScreen(
             runCatching { equalizerInstance?.release() }
             equalizerInstance = null
             AudioEffectsProManager.release()
+            VolumeBoosterHelper.release()
             MediaController.releaseFuture(future)
             controller = null
             activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            ScreenOrientationHelper.apply(activity, OrientationMode.AUTO)
         }
     }
 
@@ -509,15 +474,16 @@ fun PlayerScreen(
             val mime = guessSubtitleMimeType(context, origSubUri)
             val effectiveSubUri = if (subtitleDelayMs != 0L) {
                 SubtitleDelayHelper.createShiftedSubtitleUri(context, origSubUri, subtitleDelayMs, ext) ?: origSubUri
-            } else {
-                origSubUri
-            }
-            val subConfig = MediaItem.SubtitleConfiguration.Builder(effectiveSubUri)
-                .setMimeType(mime)
-                .setLanguage(if (isFa) "fa" else "en")
-                .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
-                .build()
-            itemBuilder.setSubtitleConfigurations(listOf(subConfig))
+            } else origSubUri
+            itemBuilder.setSubtitleConfigurations(
+                listOf(
+                    MediaItem.SubtitleConfiguration.Builder(effectiveSubUri)
+                        .setMimeType(mime)
+                        .setLanguage(if (isFa) "fa" else "en")
+                        .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                        .build()
+                )
+            )
         }
 
         player.setMediaItem(itemBuilder.build(), startPosition)
@@ -528,6 +494,7 @@ fun PlayerScreen(
         player.playWhenReady = wasPlaying
 
         if (!isReloadingSameVideo) {
+            QuickResumeHelper.saveLastPlayed(context, video.uri.toString(), video.title, startPosition, video.durationMs, video.isAudio)
             WatchHistoryStorage.recordPlayback(context, video.uri.toString(), video.title, startPosition, video.durationMs, video.isAudio, watchedDeltaMs = 0L)
         }
     }
@@ -539,13 +506,8 @@ fun PlayerScreen(
             override fun onTracksChanged(tracks: Tracks) { currentTracks = tracks }
             override fun onPlaybackStateChanged(playbackState: Int) {
                 isBuffering = playbackState == Player.STATE_BUFFERING
-                if (playbackState == Player.STATE_READY) {
-                    totalDuration = player.duration.coerceAtLeast(0L)
-                    errorText = null
-                } else if (playbackState == Player.STATE_ENDED && !isLooping) {
-                    PlaybackPrefs.savePosition(context, video.uri.toString(), 0L, totalDuration)
-                    playNext()
-                }
+                if (playbackState == Player.STATE_READY) { totalDuration = player.duration.coerceAtLeast(0L); errorText = null }
+                else if (playbackState == Player.STATE_ENDED && !isLooping) { PlaybackPrefs.savePosition(context, video.uri.toString(), 0L, totalDuration); playNext() }
             }
             override fun onPlayerError(error: PlaybackException) {
                 isBuffering = false
@@ -560,16 +522,11 @@ fun PlayerScreen(
 
     LaunchedEffect(controller, subtitlesEnabled) {
         val player = controller ?: return@LaunchedEffect
-        player.trackSelectionParameters = player.trackSelectionParameters
-            .buildUpon()
-            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !subtitlesEnabled)
-            .build()
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !subtitlesEnabled).build()
     }
 
     LaunchedEffect(serviceAudioSessionId) {
-        if (serviceAudioSessionId != C.AUDIO_SESSION_ID_UNSET) {
-            initEqualizerIfNeeded(serviceAudioSessionId)
-        }
+        if (serviceAudioSessionId != C.AUDIO_SESSION_ID_UNSET) initEqualizerIfNeeded(serviceAudioSessionId)
     }
 
     LaunchedEffect(controller, isPlaying, isSeeking, showControls, pointAMs, pointBMs) {
@@ -585,45 +542,33 @@ fun PlayerScreen(
                     currentPos = pos
                     sliderPos = if (totalDuration > 0) pos.toFloat() / totalDuration.toFloat() else 0f
                 }
-
-                val a = pointAMs
-                val b = pointBMs
+                val a = pointAMs; val b = pointBMs
                 if (a != null && b != null && b > a && pos >= b) player.seekTo(a)
-
                 if (skipRule != null && totalDuration > 0L) {
                     if (!autoSkippedIntro && skipRule.introEndSec > 0 && pos < skipRule.introEndSec * 1000L) {
-                        autoSkippedIntro = true
-                        player.seekTo(skipRule.introEndSec * 1000L)
-                        gestureHudKind = "seek"
-                        gestureHudText = if (isFa) "پرش از تیتراژ" else "Skipped Intro"
+                        autoSkippedIntro = true; player.seekTo(skipRule.introEndSec * 1000L)
+                        gestureHudKind = "seek"; gestureHudText = if (isFa) "پرش از تیتراژ" else "Skipped Intro"
                     }
                     if (!autoSkippedOutro && skipRule.outroRemainSec > 0 && totalDuration - pos <= skipRule.outroRemainSec * 1000L) {
-                        autoSkippedOutro = true
-                        playNext()
+                        autoSkippedOutro = true; playNext()
                     }
                 }
             }
             tick++
             if (tick % 8 == 0 && totalDuration > 0) {
                 PlaybackPrefs.savePosition(context, video.uri.toString(), player.currentPosition, totalDuration)
-                if (isPlaying) {
-                    WatchHistoryStorage.recordPlayback(context, video.uri.toString(), video.title, player.currentPosition, totalDuration, video.isAudio, watchedDeltaMs = 2_000L)
-                }
+                QuickResumeHelper.saveLastPlayed(context, video.uri.toString(), video.title, player.currentPosition, totalDuration, video.isAudio)
+                if (isPlaying) WatchHistoryStorage.recordPlayback(context, video.uri.toString(), video.title, player.currentPosition, totalDuration, video.isAudio, watchedDeltaMs = 2_000L)
             }
             delay(if (showControls) 250L else 500L)
         }
     }
 
     LaunchedEffect(gestureHudText) {
-        if (gestureHudText != null && dragMode == null) {
-            delay(900L)
-            gestureHudText = null
-        }
+        if (gestureHudText != null && dragMode == null) { delay(900L); gestureHudText = null }
     }
 
-    val audioTrackGroups = remember(currentTracks) {
-        currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO && it.length > 0 }
-    }
+    val audioTrackGroups = remember(currentTracks) { currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO && it.length > 0 } }
 
     BackHandler { onBack() }
 
@@ -637,15 +582,10 @@ fun PlayerScreen(
                 val player = controller ?: return@onPreviewKeyEvent false
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 when (event.key) {
-                    Key.Spacebar, Key.K -> { if (player.isPlaying) player.pause() else player.play(); gestureHudKind = "seek"; gestureHudText = if (player.isPlaying) "Play" else "Pause"; true }
-                    Key.DirectionLeft, Key.J -> { player.seekTo((player.currentPosition - 10_000L).coerceAtLeast(0L)); gestureHudKind = "seek"; gestureHudText = "-10s"; true }
-                    Key.DirectionRight, Key.L -> { val t = player.currentPosition + 10_000L; player.seekTo(if (totalDuration > 0) t.coerceAtMost(totalDuration) else t); gestureHudKind = "seek"; gestureHudText = "+10s"; true }
-                    Key.DirectionUp -> { val cur = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC); val next = (cur + 1).coerceAtMost(maxVolume); audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0); gestureHudKind = "volume"; gestureHudText = "${(next * 100 / maxVolume)}%"; true }
-                    Key.DirectionDown -> { val cur = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC); val next = (cur - 1).coerceAtLeast(0); audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, next, 0); gestureHudKind = "volume"; gestureHudText = "${(next * 100 / maxVolume)}%"; true }
-                    Key.M -> { isMuted = !isMuted; player.volume = if (isMuted) 0f else 1f; gestureHudKind = "volume"; gestureHudText = if (isMuted) "Muted" else "Unmuted"; true }
-                    Key.F -> { if (!video.isAudio) { isLandscape = !isLandscape; activity?.requestedOrientation = if (isLandscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT; true } else false }
-                    Key.R -> { isLooping = !isLooping; player.repeatMode = if (isLooping) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF; if (persistSettings) PlaybackPrefs.saveLoopEnabled(context, isLooping); gestureHudKind = "seek"; gestureHudText = if (isLooping) "Loop ON" else "Loop OFF"; true }
-                    Key.S -> { isShuffle = !isShuffle; if (persistSettings) PlaybackPrefs.saveShuffleEnabled(context, isShuffle); gestureHudKind = "seek"; gestureHudText = if (isShuffle) "Shuffle ON" else "Shuffle OFF"; true }
+                    Key.Spacebar, Key.K -> { if (player.isPlaying) player.pause() else player.play(); true }
+                    Key.DirectionLeft, Key.J -> { player.seekTo((player.currentPosition - 10_000L).coerceAtLeast(0L)); true }
+                    Key.DirectionRight, Key.L -> { val t = player.currentPosition + 10_000L; player.seekTo(if (totalDuration > 0) t.coerceAtMost(totalDuration) else t); true }
+                    Key.M -> { isMuted = !isMuted; player.volume = if (isMuted) 0f else 1f; true }
                     Key.N -> { playNext(); true }
                     Key.P -> { playPrevious(); true }
                     Key.Escape -> { onBack(); true }
@@ -661,28 +601,19 @@ fun PlayerScreen(
                         if (isLocked || viewSize.width <= 0) return@detectTapGestures
                         if (offset.x < viewSize.width / 2f) {
                             player.seekTo((player.currentPosition - 10_000L).coerceAtLeast(0L))
-                            gestureHudKind = "seek"
-                            gestureHudText = "-10s"
+                            gestureHudKind = "seek"; gestureHudText = "-10s"
                         } else {
                             val target = player.currentPosition + 10_000L
                             player.seekTo(if (totalDuration > 0) target.coerceAtMost(totalDuration) else target)
-                            gestureHudKind = "seek"
-                            gestureHudText = "+10s"
+                            gestureHudKind = "seek"; gestureHudText = "+10s"
                         }
                     },
                     onLongPress = {
-                        if (!isLocked) {
-                            val p = controller ?: return@detectTapGestures
-                            isTempFastForward = true
-                            p.setPlaybackSpeed(2.0f)
-                        }
+                        if (!isLocked) { isTempFastForward = true; controller?.setPlaybackSpeed(2.0f) }
                     },
                     onPress = {
                         tryAwaitRelease()
-                        if (isTempFastForward) {
-                            isTempFastForward = false
-                            controller?.setPlaybackSpeed(speed)
-                        }
+                        if (isTempFastForward) { isTempFastForward = false; controller?.setPlaybackSpeed(speed) }
                     }
                 )
             }
@@ -691,9 +622,7 @@ fun PlayerScreen(
                 detectDragGestures(
                     onDragStart = {
                         val player = controller ?: return@detectDragGestures
-                        dragMode = null
-                        dragAccumulatedX = 0f
-                        dragStartPosMs = player.currentPosition
+                        dragMode = null; dragAccumulatedX = 0f; dragStartPosMs = player.currentPosition
                         val currentB = activity?.window?.attributes?.screenBrightness ?: -1f
                         dragStartBrightness = if (currentB < 0f) 0.5f else currentB
                         dragStartVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / maxVolume
@@ -702,11 +631,9 @@ fun PlayerScreen(
                         val player = controller
                         if (dragMode == "seek" && player != null) {
                             val deltaMs = (dragAccumulatedX / viewSize.width.coerceAtLeast(1) * 90_000f).toLong()
-                            val target = (dragStartPosMs + deltaMs).coerceIn(0L, totalDuration.coerceAtLeast(0L))
-                            player.seekTo(target)
+                            player.seekTo((dragStartPosMs + deltaMs).coerceIn(0L, totalDuration.coerceAtLeast(0L)))
                         }
-                        dragMode = null
-                        gestureHudText = null
+                        dragMode = null; gestureHudText = null
                     },
                     onDragCancel = { dragMode = null; gestureHudText = null },
                     onDrag = { change, dragAmount ->
@@ -714,31 +641,24 @@ fun PlayerScreen(
                         change.consume()
                         if (dragMode == null) {
                             dragMode = if (abs(dragAmount.x) > abs(dragAmount.y)) "seek"
-                            else if (change.position.x < viewSize.width / 2f) "brightness"
-                            else "volume"
+                            else if (change.position.x < viewSize.width / 2f) "brightness" else "volume"
                         }
                         when (dragMode) {
                             "seek" -> {
                                 dragAccumulatedX += dragAmount.x
                                 val deltaMs = (dragAccumulatedX / viewSize.width * 90_000f).toLong()
                                 val target = (dragStartPosMs + deltaMs).coerceIn(0L, totalDuration.coerceAtLeast(0L))
-                                gestureHudKind = "seek"
-                                gestureHudText = "${formatTime(target)} / ${formatTime(totalDuration)}"
+                                gestureHudKind = "seek"; gestureHudText = "${formatTime(target)} / ${formatTime(totalDuration)}"
                             }
                             "brightness" -> {
-                                val delta = -dragAmount.y / viewSize.height
-                                dragStartBrightness = (dragStartBrightness + delta).coerceIn(0.05f, 1f)
+                                dragStartBrightness = (dragStartBrightness - dragAmount.y / viewSize.height).coerceIn(0.05f, 1f)
                                 activity?.window?.let { win -> val lp = win.attributes; lp.screenBrightness = dragStartBrightness; win.attributes = lp }
-                                gestureHudKind = "brightness"
-                                gestureHudText = "${(dragStartBrightness * 100).toInt()}%"
+                                gestureHudKind = "brightness"; gestureHudText = "${(dragStartBrightness * 100).toInt()}%"
                             }
                             "volume" -> {
-                                val delta = -dragAmount.y / viewSize.height
-                                dragStartVolume = (dragStartVolume + delta).coerceIn(0f, 1f)
-                                val newVol = (dragStartVolume * maxVolume).toInt().coerceIn(0, maxVolume)
-                                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, newVol, 0)
-                                gestureHudKind = "volume"
-                                gestureHudText = "${(dragStartVolume * 100).toInt()}%"
+                                dragStartVolume = (dragStartVolume - dragAmount.y / viewSize.height).coerceIn(0f, 1f)
+                                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, (dragStartVolume * maxVolume).toInt().coerceIn(0, maxVolume), 0)
+                                gestureHudKind = "volume"; gestureHudText = "${(dragStartVolume * 100).toInt()}%"
                             }
                         }
                     }
@@ -746,20 +666,12 @@ fun PlayerScreen(
             }
     ) {
         if (video.isAudio) {
-            Box(
-                modifier = Modifier.fillMaxSize().background(Brush.verticalGradient(colors = listOf(Color(0xFF1A2238), Color(0xFF0B0E17)))),
-                contentAlignment = Alignment.Center
-            ) {
+            Box(modifier = Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(horizontal = 28.dp)) {
-                    Card(
-                        shape = RoundedCornerShape(24.dp),
-                        colors = CardDefaults.cardColors(containerColor = Color(0xFF232B42)),
-                        elevation = CardDefaults.cardElevation(defaultElevation = 10.dp),
-                        modifier = Modifier.size(220.dp)
-                    ) {
+                    GlassCard(modifier = Modifier.size(220.dp), cornerRadius = 26.dp) {
                         val art = albumArt
                         if (art != null && !art.isRecycled) {
-                            Image(bitmap = art.asImageBitmap(), contentDescription = video.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(24.dp)))
+                            Image(bitmap = art.asImageBitmap(), contentDescription = video.title, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(26.dp)))
                         } else {
                             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                 Icon(Icons.Default.MusicNote, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(96.dp))
@@ -767,10 +679,10 @@ fun PlayerScreen(
                         }
                     }
                     Spacer(modifier = Modifier.height(20.dp))
-                    Text(text = video.title, color = Color.White, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(video.title, color = Color.White, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     if (!video.artist.isNullOrBlank() && video.artist != "<unknown>") {
                         Spacer(modifier = Modifier.height(6.dp))
-                        Text(text = video.artist, color = Color.White.copy(alpha = 0.72f), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(video.artist, color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -791,52 +703,36 @@ fun PlayerScreen(
         }
 
         if (nightComfortEnabled && !video.isAudio) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color(0x2EFF9E40))
-            )
+            Box(modifier = Modifier.fillMaxSize().background(Color(0x2EFF9E40)))
         }
 
         if (isTempFastForward) {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 Text(
-                    text = "2.0x >>",
+                    "2.0x >>",
                     color = Color.White,
                     style = MaterialTheme.typography.titleSmall,
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .systemBarsPadding()
-                        .padding(top = 56.dp)
-                        .background(Color.Black.copy(alpha = 0.75f), RoundedCornerShape(16.dp))
-                        .padding(horizontal = 14.dp, vertical = 6.dp)
+                    modifier = Modifier.align(Alignment.TopCenter).systemBarsPadding().padding(top = 60.dp).background(Color.Black.copy(alpha = 0.78f), RoundedCornerShape(16.dp)).padding(horizontal = 14.dp, vertical = 6.dp)
                 )
             }
         }
 
         if (showStatsHud && !video.isAudio) {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .systemBarsPadding()
-                        .padding(start = 12.dp, top = 62.dp)
-                        .background(Color.Black.copy(alpha = 0.74f), RoundedCornerShape(10.dp))
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                GlassCard(
+                    modifier = Modifier.align(Alignment.TopStart).systemBarsPadding().padding(start = 12.dp, top = 66.dp),
+                    cornerRadius = 12.dp
                 ) {
-                    val fpsText = if (videoStats.frameRate > 0f) "%.1f fps".format(Locale.US, videoStats.frameRate) else "-"
-                    val bitrateText = if (videoStats.bitrateKbps > 0) "${videoStats.bitrateKbps} kbps" else "-"
-                    Text("4K Mode: ${if (performanceMode4K) "ON (HWC)" else "OFF"}", color = Color(0xFF4ADE80), style = MaterialTheme.typography.labelSmall)
-                    Text("Res: ${videoStats.width}x${videoStats.height} • $fpsText", color = Color.White, style = MaterialTheme.typography.labelSmall)
-                    Text("Codec: ${videoStats.videoCodec} / ${videoStats.audioCodec}", color = Color.White, style = MaterialTheme.typography.labelSmall)
-                    Text("Bitrate: $bitrateText", color = Color.White, style = MaterialTheme.typography.labelSmall)
-                    Text("Decoder: ${videoStats.decoderName}", color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(
-                        "Dropped Frames: ${videoStats.droppedFrames}",
-                        color = if (videoStats.droppedFrames > 10) Color(0xFFFB7185) else Color(0xFF4ADE80),
-                        style = MaterialTheme.typography.labelSmall
-                    )
+                    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        val fpsText = if (videoStats.frameRate > 0f) "%.1f fps".format(Locale.US, videoStats.frameRate) else "-"
+                        val bitrateText = if (videoStats.bitrateKbps > 0) "${videoStats.bitrateKbps} kbps" else "-"
+                        Text("4K Mode: ${if (performanceMode4K) "ON (HWC)" else "OFF"}", color = Color(0xFF4ADE80), style = MaterialTheme.typography.labelSmall)
+                        Text("Res: ${videoStats.width}x${videoStats.height} • $fpsText", color = Color.White, style = MaterialTheme.typography.labelSmall)
+                        Text("Codec: ${videoStats.videoCodec} / ${videoStats.audioCodec}", color = Color.White, style = MaterialTheme.typography.labelSmall)
+                        Text("Bitrate: $bitrateText", color = Color.White, style = MaterialTheme.typography.labelSmall)
+                        Text("Decoder: ${videoStats.decoderName}", color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("Dropped: ${videoStats.droppedFrames}", color = if (videoStats.droppedFrames > 10) Color(0xFFFB7185) else Color(0xFF4ADE80), style = MaterialTheme.typography.labelSmall)
+                    }
                 }
             }
         }
@@ -846,44 +742,47 @@ fun PlayerScreen(
         }
 
         gestureHudText?.let { hud ->
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.align(Alignment.Center).background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(14.dp)).padding(horizontal = 18.dp, vertical = 10.dp)
-            ) {
-                when (gestureHudKind) {
-                    "brightness" -> { Icon(Icons.Default.BrightnessHigh, contentDescription = null, tint = Color.White); Spacer(modifier = Modifier.width(8.dp)) }
-                    "volume" -> { Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null, tint = Color.White); Spacer(modifier = Modifier.width(8.dp)) }
-                }
-                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                    Text(text = hud, color = Color.White, style = MaterialTheme.typography.titleMedium)
+            GlassCard(modifier = Modifier.align(Alignment.Center), cornerRadius = 14.dp) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)) {
+                    when (gestureHudKind) {
+                        "brightness" -> { Icon(Icons.Default.BrightnessHigh, contentDescription = null, tint = Color.White); Spacer(modifier = Modifier.width(8.dp)) }
+                        "volume" -> { Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null, tint = Color.White); Spacer(modifier = Modifier.width(8.dp)) }
+                    }
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        Text(hud, color = Color.White, style = MaterialTheme.typography.titleMedium)
+                    }
                 }
             }
         }
 
         errorText?.let { msg ->
-            Text(text = msg, color = Color.White, modifier = Modifier.align(Alignment.Center).background(Color.Black.copy(alpha = 0.78f), RoundedCornerShape(12.dp)).padding(horizontal = 16.dp, vertical = 12.dp))
+            GlassCard(modifier = Modifier.align(Alignment.Center).padding(horizontal = 24.dp), cornerRadius = 14.dp) {
+                Text(msg, color = Color.White, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
+            }
         }
 
         AnimatedVisibility(visible = showControls, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.fillMaxSize()) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Brush.verticalGradient(colors = listOf(Color.Black.copy(alpha = 0.78f), Color.Transparent, Color.Black.copy(alpha = 0.86f))))
+                    .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.82f), Color.Transparent, Color.Black.copy(alpha = 0.90f))))
                     .systemBarsPadding()
             ) {
                 if (isLocked) {
-                    IconButton(
+                    GlassIconButton(
                         onClick = { isLocked = false },
-                        modifier = Modifier.align(Alignment.CenterStart).padding(16.dp).background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(50))
-                    ) { Icon(Icons.Default.LockOpen, contentDescription = "Unlock", tint = Color.White) }
+                        size = 48.dp,
+                        modifier = Modifier.align(Alignment.CenterStart).padding(16.dp)
+                    ) { Icon(Icons.Default.LockOpen, contentDescription = "Unlock") }
                 } else {
-                    // Compact Top Bar: Back + Title + Subtitles + Equalizer + More (⋮) so nothing overflows in portrait
+                    // Compact Glass Top Bar: Back + Title + Subtitles + Equalizer + More (⋮)
                     Row(
-                        modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter).padding(horizontal = 4.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter).padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        IconButton(onClick = onBack) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
+                        GlassIconButton(onClick = onBack, size = 40.dp) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", modifier = Modifier.size(20.dp))
                         }
                         Text(
                             text = video.title,
@@ -893,23 +792,20 @@ fun PlayerScreen(
                             style = MaterialTheme.typography.titleSmall,
                             modifier = Modifier.weight(1f)
                         )
-
                         if (!video.isAudio) {
                             Box {
-                                IconButton(onClick = { showSubtitleMenu = true }) {
-                                    Icon(
-                                        if (subtitlesEnabled) Icons.Default.Subtitles else Icons.Default.SubtitlesOff,
-                                        contentDescription = "Subtitles",
-                                        tint = if (externalSubtitleUri != null && subtitlesEnabled) MaterialTheme.colorScheme.primary else Color.White
-                                    )
+                                GlassIconButton(
+                                    onClick = { showSubtitleMenu = true },
+                                    size = 40.dp,
+                                    active = externalSubtitleUri != null && subtitlesEnabled
+                                ) {
+                                    Icon(if (subtitlesEnabled) Icons.Default.Subtitles else Icons.Default.SubtitlesOff, contentDescription = "Subtitles", modifier = Modifier.size(20.dp))
                                 }
                                 DropdownMenu(expanded = showSubtitleMenu, onDismissRequest = { showSubtitleMenu = false }) {
                                     DropdownMenuItem(text = { Text(if (isFa) "انتخاب زیرنویس خارجی" else "Load External Subtitle") }, onClick = { showSubtitleMenu = false; subtitlePicker.launch(arrayOf("*/*")) })
                                     DropdownMenuItem(text = { Text(if (isFa) "دانلود/جستجوی آنلاین زیرنویس" else "Online Subtitle Search/URL") }, onClick = { showSubtitleMenu = false; showOnlineSubDialog = true })
                                     DropdownMenuItem(text = { Text(if (isFa) "انتخاب فونت سفارشی (TTF/OTF)" else "Custom Font (TTF/OTF)") }, onClick = { showSubtitleMenu = false; fontPicker.launch(arrayOf("*/*")) })
-                                    if (customTypeface != null) {
-                                        DropdownMenuItem(text = { Text(if (isFa) "حذف فونت سفارشی" else "Clear Custom Font") }, onClick = { SubtitleFontHelper.clearSavedFont(context); customTypeface = null; showSubtitleMenu = false })
-                                    }
+                                    if (customTypeface != null) DropdownMenuItem(text = { Text(if (isFa) "حذف فونت سفارشی" else "Clear Custom Font") }, onClick = { SubtitleFontHelper.clearSavedFont(context); customTypeface = null; showSubtitleMenu = false })
                                     DropdownMenuItem(text = { Text(if (subtitlesEnabled) (if (isFa) "مخفی کردن زیرنویس" else "Hide Subtitles") else (if (isFa) "نمایش زیرنویس" else "Show Subtitles")) }, onClick = { subtitlesEnabled = !subtitlesEnabled; showSubtitleMenu = false })
                                     DropdownMenuItem(text = { Text(if (isFa) "فونت بزرگ‌تر (+2)" else "Larger Font (+2)") }, onClick = { subtitleSizeSp = (subtitleSizeSp + 2f).coerceAtMost(34f); PlaybackPrefs.saveSubtitleSize(context, subtitleSizeSp) })
                                     DropdownMenuItem(text = { Text(if (isFa) "فونت کوچک‌تر (-2)" else "Smaller Font (-2)") }, onClick = { subtitleSizeSp = (subtitleSizeSp - 2f).coerceAtLeast(12f); PlaybackPrefs.saveSubtitleSize(context, subtitleSizeSp) })
@@ -920,172 +816,45 @@ fun PlayerScreen(
                             }
                         }
 
-                        IconButton(onClick = { initEqualizerIfNeeded(serviceAudioSessionId); showEqualizerDialog = true }) {
-                            Icon(Icons.Default.Equalizer, contentDescription = "Equalizer", tint = if (eqEnabled || dspState.enabled) MaterialTheme.colorScheme.primary else Color.White)
+                        GlassIconButton(
+                            onClick = { initEqualizerIfNeeded(serviceAudioSessionId); showEqualizerDialog = true },
+                            size = 40.dp,
+                            active = eqEnabled || dspState.enabled || volumeBoostPercent > 0
+                        ) {
+                            Icon(Icons.Default.Equalizer, contentDescription = "Equalizer", modifier = Modifier.size(20.dp))
                         }
 
-                        // Three-dots (More) button — always visible at the end of the top bar
                         Box {
-                            IconButton(onClick = { showMoreMenu = true }) {
-                                Icon(Icons.Default.MoreVert, contentDescription = "More", tint = Color.White)
+                            GlassIconButton(onClick = { showMoreMenu = true }, size = 40.dp) {
+                                Icon(Icons.Default.MoreVert, contentDescription = "More", modifier = Modifier.size(20.dp))
                             }
                             DropdownMenu(expanded = showMoreMenu, onDismissRequest = { showMoreMenu = false }) {
                                 if (!video.isAudio) {
-                                    DropdownMenuItem(
-                                        leadingIcon = { Icon(Icons.Default.Bolt, contentDescription = null) },
-                                        text = { Text(if (performanceMode4K) (if (isFa) "حالت روان 4K: روشن" else "4K Smooth Mode: ON") else (if (isFa) "حالت روان 4K: خاموش" else "4K Smooth Mode: OFF")) },
-                                        onClick = {
-                                            performanceMode4K = !performanceMode4K
-                                            if (performanceMode4K) {
-                                                videoScale = 1f
-                                                videoRotation = 0f
-                                            }
-                                            showMoreMenu = false
-                                        }
-                                    )
-                                    DropdownMenuItem(
-                                        leadingIcon = { Icon(Icons.Default.Insights, contentDescription = null) },
-                                        text = { Text(if (showStatsHud) (if (isFa) "مخفی کردن آمار زنده 4K" else "Hide Stats for Nerds") else (if (isFa) "آمار زنده 4K (FPS/Drop)" else "Stats for Nerds")) },
-                                        onClick = { showStatsHud = !showStatsHud; showMoreMenu = false }
-                                    )
-                                    DropdownMenuItem(
-                                        leadingIcon = { Icon(Icons.Default.NightsStay, contentDescription = null) },
-                                        text = { Text(if (nightComfortEnabled) (if (isFa) "حالت شب (محافظ چشم): روشن" else "Night Comfort: ON") else (if (isFa) "حالت شب (محافظ چشم): خاموش" else "Night Comfort: OFF")) },
-                                        onClick = { nightComfortEnabled = !nightComfortEnabled; showMoreMenu = false }
-                                    )
-                                    DropdownMenuItem(
-                                        leadingIcon = { Icon(Icons.Default.Tune, contentDescription = null) },
-                                        text = { Text(if (isFa) "فیلتر و تنظیم تصویر" else "Image Filters") },
-                                        onClick = { showMoreMenu = false; showFilterDialog = true }
-                                    )
-                                    DropdownMenuItem(
-                                        leadingIcon = { Icon(Icons.Default.CameraAlt, contentDescription = null) },
-                                        text = { Text(if (isFa) "اسکرین‌شات" else "Screenshot") },
-                                        onClick = {
-                                            showMoreMenu = false
-                                            val pos = controller?.currentPosition ?: 0L
-                                            scope.launch {
-                                                val ok = FrameCaptureHelper.saveFrameScreenshot(context, video.uri, pos)
-                                                Toast.makeText(context, if (ok) (if (isFa) "اسکرین‌شات ذخیره شد" else "Screenshot saved") else (if (isFa) "خطا در ذخیره" else "Failed"), Toast.LENGTH_SHORT).show()
-                                            }
-                                        }
-                                    )
+                                    DropdownMenuItem(leadingIcon = { Icon(Icons.Default.Bolt, contentDescription = null) }, text = { Text(if (performanceMode4K) (if (isFa) "حالت روان 4K: روشن" else "4K Smooth Mode: ON") else (if (isFa) "حالت روان 4K: خاموش" else "4K Smooth Mode: OFF")) }, onClick = { performanceMode4K = !performanceMode4K; if (performanceMode4K) { videoScale = 1f; videoRotation = 0f }; showMoreMenu = false })
+                                    DropdownMenuItem(leadingIcon = { Icon(Icons.Default.Insights, contentDescription = null) }, text = { Text(if (showStatsHud) (if (isFa) "مخفی کردن آمار زنده 4K" else "Hide Stats for Nerds") else (if (isFa) "آمار زنده 4K (FPS/Drop)" else "Stats for Nerds")) }, onClick = { showStatsHud = !showStatsHud; showMoreMenu = false })
+                                    DropdownMenuItem(leadingIcon = { Icon(Icons.Default.NightsStay, contentDescription = null) }, text = { Text(if (nightComfortEnabled) (if (isFa) "حالت شب (محافظ چشم): روشن" else "Night Comfort: ON") else (if (isFa) "حالت شب (محافظ چشم): خاموش" else "Night Comfort: OFF")) }, onClick = { nightComfortEnabled = !nightComfortEnabled; showMoreMenu = false })
+                                    DropdownMenuItem(leadingIcon = { Icon(Icons.Default.Tune, contentDescription = null) }, text = { Text(if (isFa) "فیلتر و تنظیم تصویر" else "Image Filters") }, onClick = { showMoreMenu = false; showFilterDialog = true })
+                                    DropdownMenuItem(leadingIcon = { Icon(Icons.Default.CameraAlt, contentDescription = null) }, text = { Text(if (isFa) "اسکرین‌شات" else "Screenshot") }, onClick = { showMoreMenu = false; val pos = controller?.currentPosition ?: 0L; scope.launch { val ok = FrameCaptureHelper.saveFrameScreenshot(context, video.uri, pos); Toast.makeText(context, if (ok) (if (isFa) "اسکرین‌شات ذخیره شد" else "Screenshot saved") else (if (isFa) "خطا در ذخیره" else "Failed"), Toast.LENGTH_SHORT).show() } })
                                 }
-                                if (audioTrackGroups.isNotEmpty()) {
-                                    DropdownMenuItem(
-                                        leadingIcon = { Icon(Icons.Default.AudioFile, contentDescription = null) },
-                                        text = { Text(if (isFa) "انتخاب تراک صدا" else "Audio Tracks") },
-                                        onClick = { showMoreMenu = false; showAudioTrackMenu = true }
-                                    )
-                                }
-                                DropdownMenuItem(
-                                    leadingIcon = { Icon(Icons.Default.Headphones, contentDescription = null) },
-                                    text = { Text(if (backgroundPlayEnabled) (if (isFa) "پخش پس‌زمینه: روشن" else "Background Play: ON") else (if (isFa) "پخش پس‌زمینه: خاموش" else "Background Play: OFF")) },
-                                    onClick = {
-                                        backgroundPlayEnabled = !backgroundPlayEnabled
-                                        if (persistSettings) PlaybackPrefs.saveBackgroundPlay(context, backgroundPlayEnabled)
-                                        showMoreMenu = false
-                                        Toast.makeText(context, if (backgroundPlayEnabled) (if (isFa) "پخش پس‌زمینه فعال" else "Background ON") else (if (isFa) "پخش پس‌زمینه غیرفعال" else "Background OFF"), Toast.LENGTH_SHORT).show()
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    leadingIcon = { Icon(Icons.Default.Mic, contentDescription = null) },
-                                    text = { Text(if (isFa) "کنترل صوتی" else "Voice Control") },
-                                    onClick = {
-                                        showMoreMenu = false
-                                        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                                            triggerVoiceControl()
-                                        } else {
-                                            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                        }
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    leadingIcon = { Icon(Icons.Default.Bedtime, contentDescription = null) },
-                                    text = { Text(if (sleepTimerRunning) "${if (isFa) "تایمر خواب" else "Sleep"} (${SleepTimerManager.formatRemaining()})" else (if (isFa) "تایمر خواب" else "Sleep Timer")) },
-                                    onClick = { showMoreMenu = false; showSleepDialog = true }
-                                )
-                                DropdownMenuItem(
-                                    leadingIcon = { Icon(Icons.Default.Bookmark, contentDescription = null) },
-                                    text = { Text(if (isFa) "نشانه‌گذاری لحظه‌ها" else "Bookmarks") },
-                                    onClick = { showMoreMenu = false; showBookmarkDialog = true }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(if (motionEnabled) (if (isFa) "خاموش کردن کنترل حرکتی" else "Motion Gestures: ON") else (if (isFa) "روشن کردن کنترل حرکتی" else "Motion Gestures: OFF")) },
-                                    onClick = { motionEnabled = !motionEnabled; showMoreMenu = false }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(if (isFa) "تشخیص سکوت‌ها (Audio)" else "Detect Silences") },
-                                    onClick = {
-                                        showMoreMenu = false
-                                        scope.launch {
-                                            val silences = SilenceDetectorHelper.detectSilences(context, video.uri)
-                                            Toast.makeText(
-                                                context,
-                                                if (isFa) "${silences.size} بخش سکوت پیدا شد" else "${silences.size} silence segments found",
-                                                Toast.LENGTH_SHORT
-                                            ).show()
-                                        }
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(if (isFa) "تحلیل موج صدا (Waveform)" else "Analyze Waveform") },
-                                    onClick = {
-                                        showMoreMenu = false
-                                        scope.launch {
-                                            val peaks = WaveformAnalyzer.generateWaveformPeaks(context, video.uri, 60)
-                                            Toast.makeText(
-                                                context,
-                                                if (isFa) "موج صدا محاسبه شد (${peaks.size} نقطه)" else "Waveform ready (${peaks.size} bars)",
-                                                Toast.LENGTH_SHORT
-                                            ).show()
-                                        }
-                                    }
-                                )
-                                if (!video.isStream) {
-                                    DropdownMenuItem(
-                                        text = { Text(if (localStreamUrl != null) (if (isFa) "توقف اشتراک وای‌فای" else "Stop Wi-Fi Stream") else (if (isFa) "اشتراک روی وای‌فای (HTTP)" else "Share over Wi-Fi")) },
-                                        onClick = {
-                                            showMoreMenu = false
-                                            if (localStreamServer != null) {
-                                                localStreamServer?.stop()
-                                                localStreamServer = null
-                                                localStreamUrl = null
-                                            } else {
-                                                val srv = LocalHttpStreamServer(context, video.uri, if (video.isAudio) "audio/mpeg" else "video/mp4")
-                                                localStreamServer = srv
-                                                localStreamUrl = srv.start()
-                                            }
-                                        }
-                                    )
-                                }
-                                if (!video.isAudio && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                                    DropdownMenuItem(
-                                        leadingIcon = { Icon(Icons.Default.PictureInPictureAlt, contentDescription = null) },
-                                        text = { Text("PiP") },
-                                        onClick = { showMoreMenu = false; showControls = false; activity?.enterPictureInPictureMode(PictureInPictureParams.Builder().build()) }
-                                    )
-                                }
-                                DropdownMenuItem(
-                                    leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null) },
-                                    text = { Text(if (isFa) "قفل کنترل‌ها" else "Lock Controls") },
-                                    onClick = { showMoreMenu = false; isLocked = true }
-                                )
+                                DropdownMenuItem(leadingIcon = { Icon(Icons.Default.Share, contentDescription = null) }, text = { Text(if (isFa) "اشتراک‌گذاری فایل" else "Share Media") }, onClick = { showMoreMenu = false; MediaShareHelper.shareMedia(context, video.uri, video.title, video.isAudio) })
+                                if (audioTrackGroups.isNotEmpty()) DropdownMenuItem(leadingIcon = { Icon(Icons.Default.AudioFile, contentDescription = null) }, text = { Text(if (isFa) "انتخاب تراک صدا" else "Audio Tracks") }, onClick = { showMoreMenu = false; showAudioTrackMenu = true })
+                                DropdownMenuItem(leadingIcon = { Icon(Icons.Default.Headphones, contentDescription = null) }, text = { Text(if (backgroundPlayEnabled) (if (isFa) "پخش پس‌زمینه: روشن" else "Background Play: ON") else (if (isFa) "پخش پس‌زمینه: خاموش" else "Background Play: OFF")) }, onClick = { backgroundPlayEnabled = !backgroundPlayEnabled; if (persistSettings) PlaybackPrefs.saveBackgroundPlay(context, backgroundPlayEnabled); showMoreMenu = false })
+                                DropdownMenuItem(leadingIcon = { Icon(Icons.Default.Mic, contentDescription = null) }, text = { Text(if (isFa) "کنترل صوتی" else "Voice Control") }, onClick = { showMoreMenu = false; if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) triggerVoiceControl() else micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) })
+                                DropdownMenuItem(leadingIcon = { Icon(Icons.Default.Bedtime, contentDescription = null) }, text = { Text(if (sleepTimerRunning) "${if (isFa) "تایمر خواب" else "Sleep"} (${SleepTimerManager.formatRemaining()})" else (if (isFa) "تایمر خواب" else "Sleep Timer")) }, onClick = { showMoreMenu = false; showSleepDialog = true })
+                                DropdownMenuItem(leadingIcon = { Icon(Icons.Default.Bookmark, contentDescription = null) }, text = { Text(if (isFa) "نشانه‌گذاری لحظه‌ها" else "Bookmarks") }, onClick = { showMoreMenu = false; showBookmarkDialog = true })
+                                DropdownMenuItem(text = { Text(if (motionEnabled) (if (isFa) "خاموش کردن کنترل حرکتی" else "Motion Gestures: ON") else (if (isFa) "روشن کردن کنترل حرکتی" else "Motion Gestures: OFF")) }, onClick = { motionEnabled = !motionEnabled; showMoreMenu = false })
+                                DropdownMenuItem(text = { Text(if (isFa) "تشخیص سکوت‌ها (Audio)" else "Detect Silences") }, onClick = { showMoreMenu = false; scope.launch { val silences = SilenceDetectorHelper.detectSilences(context, video.uri); Toast.makeText(context, if (isFa) "${silences.size} بخش سکوت پیدا شد" else "${silences.size} silence segments found", Toast.LENGTH_SHORT).show() } })
+                                DropdownMenuItem(text = { Text(if (isFa) "تحلیل موج صدا (Waveform)" else "Analyze Waveform") }, onClick = { showMoreMenu = false; scope.launch { val peaks = WaveformAnalyzer.generateWaveformPeaks(context, video.uri, 60); Toast.makeText(context, if (isFa) "موج صدا محاسبه شد (${peaks.size} نقطه)" else "Waveform ready (${peaks.size} bars)", Toast.LENGTH_SHORT).show() } })
+                                if (!video.isStream) DropdownMenuItem(text = { Text(if (localStreamUrl != null) (if (isFa) "توقف اشتراک وای‌فای" else "Stop Wi-Fi Stream") else (if (isFa) "اشتراک روی وای‌فای (HTTP)" else "Share over Wi-Fi")) }, onClick = { showMoreMenu = false; if (localStreamServer != null) { localStreamServer?.stop(); localStreamServer = null; localStreamUrl = null } else { val srv = LocalHttpStreamServer(context, video.uri, if (video.isAudio) "audio/mpeg" else "video/mp4"); localStreamServer = srv; localStreamUrl = srv.start() } })
+                                if (!video.isAudio && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) DropdownMenuItem(leadingIcon = { Icon(Icons.Default.PictureInPictureAlt, contentDescription = null) }, text = { Text("PiP") }, onClick = { showMoreMenu = false; showControls = false; activity?.enterPictureInPictureMode(PictureInPictureParams.Builder().build()) })
+                                DropdownMenuItem(leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null) }, text = { Text(if (isFa) "قفل کنترل‌ها" else "Lock Controls") }, onClick = { showMoreMenu = false; isLocked = true })
                             }
-
-                            // Audio tracks submenu anchored to the same corner
                             DropdownMenu(expanded = showAudioTrackMenu, onDismissRequest = { showAudioTrackMenu = false }) {
                                 audioTrackGroups.forEachIndexed { gIdx, group ->
                                     for (tIdx in 0 until group.length) {
                                         val fmt = group.getTrackFormat(tIdx)
-                                        val label = fmt.label ?: fmt.language ?: "Track ${gIdx + 1}"
-                                        DropdownMenuItem(text = { Text(label) }, onClick = {
-                                            controller?.let { p ->
-                                                p.trackSelectionParameters = p.trackSelectionParameters
-                                                    .buildUpon()
-                                                    .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, listOf(tIdx)))
-                                                    .build()
-                                            }
+                                        DropdownMenuItem(text = { Text(fmt.label ?: fmt.language ?: "Track ${gIdx + 1}") }, onClick = {
+                                            controller?.let { p -> p.trackSelectionParameters = p.trackSelectionParameters.buildUpon().setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, listOf(tIdx))).build() }
                                             showAudioTrackMenu = false
                                         })
                                     }
@@ -1096,83 +865,117 @@ fun PlayerScreen(
 
                     localStreamUrl?.let { url ->
                         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                            Text(
-                                text = "Wi-Fi Stream: $url",
-                                color = Color.White,
-                                style = MaterialTheme.typography.labelSmall,
-                                modifier = Modifier.align(Alignment.TopCenter).padding(top = 56.dp).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.85f), RoundedCornerShape(8.dp)).padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
+                            Text("Wi-Fi Stream: $url", color = Color.White, style = MaterialTheme.typography.labelSmall, modifier = Modifier.align(Alignment.TopCenter).padding(top = 60.dp).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.85f), RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 4.dp))
                         }
                     }
 
+                    // Center Glass Transport Controls
                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                        Row(modifier = Modifier.align(Alignment.Center), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            if (playlist.size > 1) IconButton(onClick = { playPrevious() }, modifier = Modifier.size(46.dp)) { Icon(Icons.Default.SkipPrevious, contentDescription = "Previous", tint = Color.White, modifier = Modifier.size(32.dp)) }
-                            IconButton(onClick = { controller?.let { it.seekTo((it.currentPosition - 10_000L).coerceAtLeast(0L)) } }, modifier = Modifier.size(48.dp)) { Icon(Icons.Default.Replay10, contentDescription = "-10s", tint = Color.White, modifier = Modifier.size(34.dp)) }
-                            IconButton(onClick = { controller?.let { if (it.isPlaying) it.pause() else it.play() } }, modifier = Modifier.size(72.dp).background(Color.White.copy(alpha = 0.2f), RoundedCornerShape(50))) { Icon(if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, contentDescription = "Play/Pause", tint = Color.White, modifier = Modifier.size(46.dp)) }
-                            IconButton(onClick = { controller?.let { val t = it.currentPosition + 10_000L; it.seekTo(if (totalDuration > 0) t.coerceAtMost(totalDuration) else t) } }, modifier = Modifier.size(48.dp)) { Icon(Icons.Default.Forward10, contentDescription = "+10s", tint = Color.White, modifier = Modifier.size(34.dp)) }
-                            if (playlist.size > 1) IconButton(onClick = { playNext() }, modifier = Modifier.size(46.dp)) { Icon(Icons.Default.SkipNext, contentDescription = "Next", tint = Color.White, modifier = Modifier.size(32.dp)) }
+                        Row(modifier = Modifier.align(Alignment.Center), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            if (playlist.size > 1) {
+                                GlassIconButton(onClick = { playPrevious() }, size = 46.dp) {
+                                    Icon(Icons.Default.SkipPrevious, contentDescription = "Previous", modifier = Modifier.size(26.dp))
+                                }
+                            }
+                            GlassIconButton(onClick = { controller?.let { it.seekTo((it.currentPosition - 10_000L).coerceAtLeast(0L)) } }, size = 50.dp) {
+                                Icon(Icons.Default.Replay10, contentDescription = "-10s", modifier = Modifier.size(28.dp))
+                            }
+                            GlassIconButton(
+                                onClick = { controller?.let { if (it.isPlaying) it.pause() else it.play() } },
+                                size = 76.dp,
+                                active = true
+                            ) {
+                                Icon(if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, contentDescription = "Play/Pause", tint = Color.White, modifier = Modifier.size(42.dp))
+                            }
+                            GlassIconButton(onClick = { controller?.let { val t = it.currentPosition + 10_000L; it.seekTo(if (totalDuration > 0) t.coerceAtMost(totalDuration) else t) } }, size = 50.dp) {
+                                Icon(Icons.Default.Forward10, contentDescription = "+10s", modifier = Modifier.size(28.dp))
+                            }
+                            if (playlist.size > 1) {
+                                GlassIconButton(onClick = { playNext() }, size = 46.dp) {
+                                    Icon(Icons.Default.SkipNext, contentDescription = "Next", modifier = Modifier.size(26.dp))
+                                }
+                            }
                         }
                     }
 
-                    Column(modifier = Modifier.fillMaxWidth().align(Alignment.BottomCenter).padding(horizontal = 12.dp, vertical = 6.dp)) {
-                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                                TextButton(onClick = { controller?.let { it.pause(); it.seekTo((it.currentPosition - 33L).coerceAtLeast(0L)) } }) { Text("-1F", color = Color.White) }
-                                TextButton(onClick = { controller?.let { it.pause(); val t = it.currentPosition + 33L; it.seekTo(if (totalDuration > 0) t.coerceAtMost(totalDuration) else t) } }) { Text("+1F", color = Color.White) }
-                                TextButton(onClick = {
-                                    val pos = controller?.currentPosition ?: 0L
-                                    when {
-                                        pointAMs == null -> pointAMs = pos
-                                        pointBMs == null -> if (pos > pointAMs!!) pointBMs = pos
-                                        else -> { pointAMs = null; pointBMs = null }
-                                    }
-                                }) {
-                                    val label = when {
-                                        pointAMs != null && pointBMs != null -> "A-B: ${formatTime(pointAMs!!)}-${formatTime(pointBMs!!)}"
-                                        pointAMs != null -> "A: ${formatTime(pointAMs!!)} -> B"
-                                        else -> "A-B"
-                                    }
-                                    Text(text = label, color = if (pointAMs != null) MaterialTheme.colorScheme.primary else Color.White)
+                    // Bottom Glass Control Panel
+                    GlassCard(
+                        modifier = Modifier.fillMaxWidth().align(Alignment.BottomCenter).padding(horizontal = 10.dp, vertical = 10.dp),
+                        cornerRadius = 20.dp
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
+                                    GlassPillChip("-1F", false, { controller?.let { it.pause(); it.seekTo((it.currentPosition - 33L).coerceAtLeast(0L)) } })
+                                    GlassPillChip("+1F", false, { controller?.let { it.pause(); val t = it.currentPosition + 33L; it.seekTo(if (totalDuration > 0) t.coerceAtMost(totalDuration) else t) } })
+                                    GlassPillChip(
+                                        text = when {
+                                            pointAMs != null && pointBMs != null -> "A-B"
+                                            pointAMs != null -> "A -> B"
+                                            else -> "A-B"
+                                        },
+                                        selected = pointAMs != null,
+                                        onClick = {
+                                            val pos = controller?.currentPosition ?: 0L
+                                            when {
+                                                pointAMs == null -> pointAMs = pos
+                                                pointBMs == null -> if (pos > pointAMs!!) pointBMs = pos
+                                                else -> { pointAMs = null; pointBMs = null }
+                                            }
+                                        }
+                                    )
                                 }
                             }
-                        }
 
-                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Text(text = formatTime(currentPos), color = Color.White, style = MaterialTheme.typography.labelMedium)
-                                Slider(
-                                    value = sliderPos,
-                                    onValueChange = { isSeeking = true; sliderPos = it; currentPos = (it * totalDuration).toLong() },
-                                    onValueChangeFinished = { controller?.seekTo((sliderPos * totalDuration).toLong()); isSeeking = false },
-                                    colors = SliderDefaults.colors(thumbColor = MaterialTheme.colorScheme.primary, activeTrackColor = MaterialTheme.colorScheme.primary),
-                                    modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
-                                )
-                                Text(text = formatTime(totalDuration), color = Color.White, style = MaterialTheme.typography.labelMedium)
-                            }
-                        }
-
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = { isMuted = !isMuted; controller?.volume = if (isMuted) 0f else 1f }) { Icon(if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp, contentDescription = "Mute", tint = Color.White) }
-                            IconButton(onClick = { isShuffle = !isShuffle; if (persistSettings) PlaybackPrefs.saveShuffleEnabled(context, isShuffle) }) { Icon(Icons.Default.Shuffle, contentDescription = "Shuffle", tint = if (isShuffle) MaterialTheme.colorScheme.primary else Color.White) }
-                            IconButton(onClick = { isLooping = !isLooping; controller?.repeatMode = if (isLooping) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF; if (persistSettings) PlaybackPrefs.saveLoopEnabled(context, isLooping) }) { Icon(if (isLooping) Icons.Default.RepeatOne else Icons.Default.Repeat, contentDescription = "Loop", tint = if (isLooping) MaterialTheme.colorScheme.primary else Color.White) }
-                            Box {
-                                IconButton(onClick = { showSpeedMenu = true }) { Icon(Icons.Default.Speed, contentDescription = "Speed", tint = if (abs(speed - 1f) > 0.01f) MaterialTheme.colorScheme.primary else Color.White) }
-                                DropdownMenu(expanded = showSpeedMenu, onDismissRequest = { showSpeedMenu = false }) {
-                                    speeds.forEach { s -> DropdownMenuItem(text = { Text("${s}x") }, onClick = { speed = s; controller?.setPlaybackSpeed(s); if (persistSettings) PlaybackPrefs.savePlaybackSpeed(context, s); showSpeedMenu = false }) }
+                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(formatTime(currentPos), color = Color.White, style = MaterialTheme.typography.labelMedium)
+                                    Slider(
+                                        value = sliderPos,
+                                        onValueChange = { isSeeking = true; sliderPos = it; currentPos = (it * totalDuration).toLong() },
+                                        onValueChangeFinished = { controller?.seekTo((sliderPos * totalDuration).toLong()); isSeeking = false },
+                                        colors = SliderDefaults.colors(thumbColor = MaterialTheme.colorScheme.primary, activeTrackColor = MaterialTheme.colorScheme.primary),
+                                        modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
+                                    )
+                                    Text(formatTime(totalDuration), color = Color.White, style = MaterialTheme.typography.labelMedium)
                                 }
                             }
-                            if (!video.isAudio) {
-                                IconButton(onClick = {
-                                    performanceMode4K = false
-                                    videoScale = when { videoScale < 1.2f -> 1.5f; videoScale < 1.8f -> 2.0f; else -> 1.0f }
-                                }) { Icon(Icons.Default.ZoomIn, contentDescription = "Zoom", tint = if (videoScale > 1.0f) MaterialTheme.colorScheme.primary else Color.White) }
-                                IconButton(onClick = {
-                                    performanceMode4K = false
-                                    videoRotation = (videoRotation + 90f) % 360f
-                                }) { Icon(Icons.Default.RotateRight, contentDescription = "Rotate", tint = if (videoRotation != 0f) MaterialTheme.colorScheme.primary else Color.White) }
-                                IconButton(onClick = { resizeModeIndex = (resizeModeIndex + 1) % resizeModes.size; if (persistSettings) PlaybackPrefs.saveResizeModeIndex(context, resizeModeIndex) }) { Icon(Icons.Default.AspectRatio, contentDescription = "Aspect Ratio", tint = if (resizeModeIndex != 0) MaterialTheme.colorScheme.primary else Color.White) }
-                                IconButton(onClick = { isLandscape = !isLandscape; activity?.requestedOrientation = if (isLandscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT }) { Icon(if (isLandscape) Icons.Default.FullscreenExit else Icons.Default.Fullscreen, contentDescription = "Fullscreen", tint = Color.White) }
+
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                GlassIconButton(onClick = { isMuted = !isMuted; controller?.volume = if (isMuted) 0f else 1f }, size = 36.dp, active = isMuted) {
+                                    Icon(if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp, contentDescription = "Mute", modifier = Modifier.size(18.dp))
+                                }
+                                GlassIconButton(onClick = { isShuffle = !isShuffle; if (persistSettings) PlaybackPrefs.saveShuffleEnabled(context, isShuffle) }, size = 36.dp, active = isShuffle) {
+                                    Icon(Icons.Default.Shuffle, contentDescription = "Shuffle", modifier = Modifier.size(18.dp))
+                                }
+                                GlassIconButton(onClick = { isLooping = !isLooping; controller?.repeatMode = if (isLooping) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF; if (persistSettings) PlaybackPrefs.saveLoopEnabled(context, isLooping) }, size = 36.dp, active = isLooping) {
+                                    Icon(if (isLooping) Icons.Default.RepeatOne else Icons.Default.Repeat, contentDescription = "Loop", modifier = Modifier.size(18.dp))
+                                }
+                                Box {
+                                    GlassIconButton(onClick = { showSpeedMenu = true }, size = 36.dp, active = abs(speed - 1f) > 0.01f) {
+                                        Icon(Icons.Default.Speed, contentDescription = "Speed", modifier = Modifier.size(18.dp))
+                                    }
+                                    DropdownMenu(expanded = showSpeedMenu, onDismissRequest = { showSpeedMenu = false }) {
+                                        speeds.forEach { s -> DropdownMenuItem(text = { Text("${s}x") }, onClick = { speed = s; controller?.setPlaybackSpeed(s); if (persistSettings) PlaybackPrefs.savePlaybackSpeed(context, s); showSpeedMenu = false }) }
+                                    }
+                                }
+                                if (!video.isAudio) {
+                                    GlassIconButton(onClick = { performanceMode4K = false; videoScale = when { videoScale < 1.2f -> 1.5f; videoScale < 1.8f -> 2.0f; else -> 1.0f } }, size = 36.dp, active = videoScale > 1.0f) {
+                                        Icon(Icons.Default.ZoomIn, contentDescription = "Zoom", modifier = Modifier.size(18.dp))
+                                    }
+                                    GlassIconButton(onClick = { performanceMode4K = false; videoRotation = (videoRotation + 90f) % 360f }, size = 36.dp, active = videoRotation != 0f) {
+                                        Icon(Icons.Default.RotateRight, contentDescription = "Rotate", modifier = Modifier.size(18.dp))
+                                    }
+                                    GlassIconButton(onClick = { resizeModeIndex = (resizeModeIndex + 1) % resizeModes.size; if (persistSettings) PlaybackPrefs.saveResizeModeIndex(context, resizeModeIndex) }, size = 36.dp, active = resizeModeIndex != 0) {
+                                        Icon(Icons.Default.AspectRatio, contentDescription = "Aspect Ratio", modifier = Modifier.size(18.dp))
+                                    }
+                                    GlassIconButton(onClick = {
+                                        isLandscape = !isLandscape
+                                        ScreenOrientationHelper.apply(activity, if (isLandscape) OrientationMode.LANDSCAPE else OrientationMode.PORTRAIT)
+                                    }, size = 36.dp) {
+                                        Icon(if (isLandscape) Icons.Default.FullscreenExit else Icons.Default.Fullscreen, contentDescription = "Fullscreen", modifier = Modifier.size(18.dp))
+                                    }
+                                }
                             }
                         }
                     }
@@ -1183,36 +986,25 @@ fun PlayerScreen(
 
     if (showSleepDialog) {
         AlertDialog(
+            containerColor = Color(0xFF0C0C10),
             onDismissRequest = { showSleepDialog = false },
-            title = { Text(if (isFa) "تایمر خواب" else "Sleep Timer") },
+            title = { Text(if (isFa) "تایمر خواب" else "Sleep Timer", color = Color.White) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (sleepTimerRunning) {
-                        Text(if (isFa) "زمان باقی‌مانده: ${SleepTimerManager.formatRemaining()}" else "Remaining: ${SleepTimerManager.formatRemaining()} (${sleepRemainingSec}s)")
-                    }
+                    if (sleepTimerRunning) Text(if (isFa) "زمان باقی‌مانده: ${SleepTimerManager.formatRemaining()}" else "Remaining: ${SleepTimerManager.formatRemaining()} (${sleepRemainingSec}s)")
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf(5, 15, 30, 60).forEach { mins ->
-                            FilterChip(
-                                selected = false,
-                                onClick = {
-                                    SleepTimerManager.start(
-                                        minutes = mins,
-                                        onVolumeScale = { scale -> controller?.volume = if (isMuted) 0f else scale },
-                                        onFinish = { controller?.pause() }
-                                    )
-                                    showSleepDialog = false
-                                    Toast.makeText(context, if (isFa) "تایمر روی $mins دقیقه تنظیم شد" else "Timer set for $mins min", Toast.LENGTH_SHORT).show()
-                                },
-                                label = { Text("${mins}m") }
-                            )
+                            GlassPillChip("${mins}m", false, {
+                                SleepTimerManager.start(mins, { scale -> controller?.volume = if (isMuted) 0f else scale }, { controller?.pause() })
+                                showSleepDialog = false
+                                Toast.makeText(context, if (isFa) "تایمر روی $mins دقیقه تنظیم شد" else "Timer set for $mins min", Toast.LENGTH_SHORT).show()
+                            })
                         }
                     }
                 }
             },
             confirmButton = {
-                if (sleepTimerRunning) {
-                    TextButton(onClick = { SleepTimerManager.cancel { controller?.volume = if (isMuted) 0f else 1f }; showSleepDialog = false }) { Text(if (isFa) "لغو تایمر" else "Cancel Timer") }
-                }
+                if (sleepTimerRunning) TextButton(onClick = { SleepTimerManager.cancel { controller?.volume = if (isMuted) 0f else 1f }; showSleepDialog = false }) { Text(if (isFa) "لغو تایمر" else "Cancel Timer") }
             },
             dismissButton = { TextButton(onClick = { showSleepDialog = false }) { Text(if (isFa) "بستن" else "Close") } }
         )
@@ -1220,23 +1012,28 @@ fun PlayerScreen(
 
     if (showBookmarkDialog) {
         AlertDialog(
+            containerColor = Color(0xFF0C0C10),
             onDismissRequest = { showBookmarkDialog = false },
-            title = { Text(if (isFa) "نشانه‌گذاری لحظه‌ها" else "Video Bookmarks") },
+            title = { Text(if (isFa) "نشانه‌گذاری لحظه‌ها" else "Video Bookmarks", color = Color.White) },
             text = {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = bookmarkLabel, onValueChange = { bookmarkLabel = it }, placeholder = { Text(if (isFa) "عنوان نشانه..." else "Bookmark label...") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    Button(onClick = {
-                        val pos = controller?.currentPosition ?: 0L
-                        bookmarks = VideoBookmarkStorage.addBookmark(context, video.uri.toString(), pos, bookmarkLabel.ifBlank { formatTime(pos) })
-                        bookmarkLabel = ""
-                    }, modifier = Modifier.fillMaxWidth()) { Text(if (isFa) "ثبت لحظه فعلی (${formatTime(currentPos)})" else "Add at ${formatTime(currentPos)}") }
+                    GlassButton(
+                        onClick = {
+                            val pos = controller?.currentPosition ?: 0L
+                            bookmarks = VideoBookmarkStorage.addBookmark(context, video.uri.toString(), pos, bookmarkLabel.ifBlank { formatTime(pos) })
+                            bookmarkLabel = ""
+                        },
+                        accentGlow = true,
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text(if (isFa) "ثبت لحظه فعلی (${formatTime(currentPos)})" else "Add at ${formatTime(currentPos)}") }
 
                     bookmarks.forEach { bm ->
-                        Card(modifier = Modifier.fillMaxWidth().clickable { controller?.seekTo(bm.positionMs); showBookmarkDialog = false }) {
+                        GlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 10.dp, onClick = { controller?.seekTo(bm.positionMs); showBookmarkDialog = false }) {
                             Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(bm.label, style = MaterialTheme.typography.bodyMedium)
-                                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) { Text(formatTime(bm.positionMs), style = MaterialTheme.typography.labelSmall) }
+                                    Text(bm.label, style = MaterialTheme.typography.bodyMedium, color = Color.White)
+                                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) { Text(formatTime(bm.positionMs), style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.7f)) }
                                 }
                                 IconButton(onClick = { bookmarks = VideoBookmarkStorage.deleteBookmark(context, bm.id, video.uri.toString()) }) {
                                     Icon(Icons.Default.Delete, contentDescription = "Delete", tint = MaterialTheme.colorScheme.error)
@@ -1252,19 +1049,14 @@ fun PlayerScreen(
 
     if (showOnlineSubDialog) {
         AlertDialog(
+            containerColor = Color(0xFF0C0C10),
             onDismissRequest = { showOnlineSubDialog = false },
-            title = { Text(if (isFa) "جستجو و دانلود آنلاین زیرنویس" else "Online Subtitle") },
+            title = { Text(if (isFa) "جستجو و دانلود آنلاین زیرنویس" else "Online Subtitle", color = Color.White) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = {
-                            val url = SubtitleDownloadHelper.buildOpenSubtitlesSearchUrl(video.title)
-                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
-                        }) { Text("OpenSubtitles") }
-                        Button(onClick = {
-                            val url = SubtitleDownloadHelper.buildSubsceneSearchUrl(video.title)
-                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
-                        }) { Text("Subf2m") }
+                        GlassButton(onClick = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(SubtitleDownloadHelper.buildOpenSubtitlesSearchUrl(video.title)))) } }, modifier = Modifier.weight(1f)) { Text("OpenSubtitles") }
+                        GlassButton(onClick = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(SubtitleDownloadHelper.buildSubsceneSearchUrl(video.title)))) } }, modifier = Modifier.weight(1f)) { Text("Subf2m") }
                     }
                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                         OutlinedTextField(value = onlineSubUrl, onValueChange = { onlineSubUrl = it }, placeholder = { Text("https://.../subtitle.srt") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -1272,18 +1064,21 @@ fun PlayerScreen(
                 }
             },
             confirmButton = {
-                Button(onClick = {
-                    val trimmed = onlineSubUrl.trim()
-                    if (trimmed.isNotEmpty()) {
-                        scope.launch {
-                            val res = SubtitleDownloadHelper.downloadSubtitleToCache(context, trimmed)
-                            res.fold(
-                                onSuccess = { uri -> externalSubtitleUri = uri; subtitleDelayMs = 0L; subtitlesEnabled = true; showOnlineSubDialog = false; onlineSubUrl = ""; Toast.makeText(context, if (isFa) "زیرنویس اعمال شد" else "Subtitle applied", Toast.LENGTH_SHORT).show() },
-                                onFailure = { err -> Toast.makeText(context, err.localizedMessage ?: "Download failed", Toast.LENGTH_SHORT).show() }
-                            )
+                GlassButton(
+                    onClick = {
+                        val trimmed = onlineSubUrl.trim()
+                        if (trimmed.isNotEmpty()) {
+                            scope.launch {
+                                val res = SubtitleDownloadHelper.downloadSubtitleToCache(context, trimmed)
+                                res.fold(
+                                    onSuccess = { uri -> externalSubtitleUri = uri; subtitleDelayMs = 0L; subtitlesEnabled = true; showOnlineSubDialog = false; onlineSubUrl = ""; Toast.makeText(context, if (isFa) "زیرنویس اعمال شد" else "Subtitle applied", Toast.LENGTH_SHORT).show() },
+                                    onFailure = { Toast.makeText(context, it.localizedMessage ?: "Download failed", Toast.LENGTH_SHORT).show() }
+                                )
+                            }
                         }
-                    }
-                }) { Text(if (isFa) "دانلود و اعمال" else "Download") }
+                    },
+                    accentGlow = true
+                ) { Text(if (isFa) "دانلود و اعمال" else "Download") }
             },
             dismissButton = { TextButton(onClick = { showOnlineSubDialog = false }) { Text(if (isFa) "بستن" else "Close") } }
         )
@@ -1292,29 +1087,29 @@ fun PlayerScreen(
     if (showFilterDialog) {
         val advice = remember { SmartBatterySaverMonitor.inspect(context) }
         AlertDialog(
+            containerColor = Color(0xFF0C0C10),
             onDismissRequest = { showFilterDialog = false },
-            title = { Text(if (isFa) "تنظیمات و فیلتر تصویر" else "Image Filters & Adjustments") },
+            title = { Text(if (isFa) "تنظیمات و فیلتر تصویر" else "Image Filters & Adjustments", color = Color.White) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (performanceMode4K) {
-                        Text(
-                            if (isFa) "حالت روان 4K فعال است؛ با تغییر هر فیلتر، این حالت موقتاً خاموش می‌شود."
-                            else "4K Smooth Mode is ON; changing filters will disable it.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
+                        Text(if (isFa) "حالت روان 4K فعال است؛ با تغییر هر فیلتر، این حالت خاموش می‌شود." else "4K Smooth Mode is ON; changing filters will disable it.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
                     }
                     if (advice.disableHeavyFilters) {
-                        Text(
-                            if (isFa) "هشدار باتری/دما (${advice.batteryPercent}%): برای مصرف کمتر، فیلترها را عادی بگذارید."
-                            else "Battery/Thermal notice (${advice.batteryPercent}%): consider using Normal filter.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error
-                        )
+                        Text(if (isFa) "هشدار باتری/دما (${advice.batteryPercent}%): برای مصرف کمتر، فیلترها را عادی بگذارید." else "Battery/Thermal notice (${advice.batteryPercent}%).", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         VideoFilterPreset.entries.forEach { preset ->
-                            FilterChip(selected = filterPreset == preset, onClick = { performanceMode4K = false; filterPreset = preset; if (persistSettings) PlaybackPrefs.saveVideoFilters(context, preset, contrastValue, saturationValue, brightnessOffset) }, label = { Text(when (preset) { VideoFilterPreset.NORMAL -> if (isFa) "عادی" else "Normal"; VideoFilterPreset.GRAYSCALE -> if (isFa) "سیاه‌سفید" else "B&W"; VideoFilterPreset.WARM -> if (isFa) "گرم" else "Warm"; VideoFilterPreset.COOL -> if (isFa) "سرد" else "Cool" }) })
+                            GlassPillChip(
+                                text = when (preset) {
+                                    VideoFilterPreset.NORMAL -> if (isFa) "عادی" else "Normal"
+                                    VideoFilterPreset.GRAYSCALE -> if (isFa) "سیاه‌سفید" else "B&W"
+                                    VideoFilterPreset.WARM -> if (isFa) "گرم" else "Warm"
+                                    VideoFilterPreset.COOL -> if (isFa) "سرد" else "Cool"
+                                },
+                                selected = filterPreset == preset,
+                                onClick = { performanceMode4K = false; filterPreset = preset; if (persistSettings) PlaybackPrefs.saveVideoFilters(context, preset, contrastValue, saturationValue, brightnessOffset) }
+                            )
                         }
                     }
                     Text("${if (isFa) "روشنایی" else "Brightness"}: ${brightnessOffset.toInt()}")
@@ -1323,23 +1118,20 @@ fun PlayerScreen(
                     Slider(value = contrastValue, onValueChange = { performanceMode4K = false; contrastValue = it; if (persistSettings) PlaybackPrefs.saveVideoFilters(context, filterPreset, it, saturationValue, brightnessOffset) }, valueRange = 0.5f..2.0f)
                     Text("${if (isFa) "اشباع رنگ" else "Saturation"}: ${"%.2f".format(saturationValue)}")
                     Slider(value = saturationValue, onValueChange = { performanceMode4K = false; saturationValue = it; if (persistSettings) PlaybackPrefs.saveVideoFilters(context, filterPreset, contrastValue, it, brightnessOffset) }, valueRange = 0f..2.0f)
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(selected = persistSettings, onClick = { persistSettings = true; PlaybackPrefs.setPersistPlayerSettings(context, true); PlaybackPrefs.saveVideoFilters(context, filterPreset, contrastValue, saturationValue, brightnessOffset) }, label = { Text(if (isFa) "همیشه ذخیره شود" else "Always Save") })
-                        FilterChip(selected = !persistSettings, onClick = { persistSettings = false; PlaybackPrefs.setPersistPlayerSettings(context, false) }, label = { Text(if (isFa) "فقط این بار" else "Once") })
-                    }
                 }
             },
-            confirmButton = { TextButton(onClick = { if (persistSettings) PlaybackPrefs.saveVideoFilters(context, filterPreset, contrastValue, saturationValue, brightnessOffset); showFilterDialog = false }) { Text(if (isFa) "تایید" else "Done") } },
+            confirmButton = { TextButton(onClick = { showFilterDialog = false }) { Text(if (isFa) "تایید" else "Done") } },
             dismissButton = { TextButton(onClick = { filterPreset = VideoFilterPreset.NORMAL; contrastValue = 1f; saturationValue = 1f; brightnessOffset = 0f; performanceMode4K = true; if (persistSettings) PlaybackPrefs.saveVideoFilters(context, filterPreset, contrastValue, saturationValue, brightnessOffset) }) { Text(if (isFa) "بازنشانی" else "Reset") } }
         )
     }
 
     if (showEqualizerDialog) {
         AlertDialog(
+            containerColor = Color(0xFF0C0C10),
             onDismissRequest = { showEqualizerDialog = false },
             title = {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (isFa) "اکولایزر و DSP" else "Equalizer & DSP")
+                    Text(if (isFa) "اکولایزر، DSP و تقویت صدا" else "Equalizer, DSP & Boost", color = Color.White)
                     Switch(checked = eqEnabled, onCheckedChange = { enabled -> eqEnabled = enabled; runCatching { equalizerInstance?.enabled = enabled }; if (persistSettings) PlaybackPrefs.saveEqualizerSettings(context, eqEnabled, eqBandLevels.toList()) })
                 }
             },
@@ -1350,35 +1142,40 @@ fun PlayerScreen(
                         val level = eqBandLevels.getOrElse(i) { 0f }
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                                Text(text = freq, style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(54.dp))
+                                Text(freq, style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(54.dp))
                                 Slider(value = level, enabled = eqEnabled, valueRange = eqMinLevel.toFloat()..eqMaxLevel.toFloat(), onValueChange = { newVal -> eqBandLevels[i] = newVal; runCatching { equalizerInstance?.setBandLevel(i.toShort(), newVal.toInt().toShort()) }; if (persistSettings) PlaybackPrefs.saveEqualizerSettings(context, eqEnabled, eqBandLevels.toList()) }, modifier = Modifier.weight(1f))
                             }
                         }
                     }
 
+                    Text("${if (isFa) "تقویت نرم‌افزاری صدا" else "Volume Booster"}: +$volumeBoostPercent%", style = MaterialTheme.typography.labelLarge)
+                    Slider(
+                        value = volumeBoostPercent.toFloat(),
+                        valueRange = 0f..200f,
+                        onValueChange = { v ->
+                            volumeBoostPercent = v.toInt()
+                            VolumeBoosterHelper.setBoostPercent(serviceAudioSessionId, volumeBoostPercent)
+                        }
+                    )
+
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (isFa) "افکت‌های Bass / Boost" else "DSP Bass / Boost", style = MaterialTheme.typography.labelLarge)
+                        Text(if (isFa) "افکت‌های Bass / Loudness" else "DSP Bass / Boost", style = MaterialTheme.typography.labelLarge)
                         Switch(checked = dspState.enabled, onCheckedChange = { en -> dspState = dspState.copy(enabled = en); AudioEffectsProManager.saveState(context, dspState) })
                     }
                     Text("${if (isFa) "تقویت بیس" else "Bass Boost"}: ${dspState.bassStrength / 10}%")
                     Slider(value = dspState.bassStrength.toFloat(), enabled = dspState.enabled, valueRange = 0f..1000f, onValueChange = { v -> dspState = dspState.copy(bassStrength = v.toInt()); AudioEffectsProManager.saveState(context, dspState) })
                     Text("${if (isFa) "افزایش حجم صدا" else "Loudness Boost"}: ${dspState.loudnessGainMb} mB")
                     Slider(value = dspState.loudnessGainMb.toFloat(), enabled = dspState.enabled, valueRange = 0f..1500f, onValueChange = { v -> dspState = dspState.copy(loudnessGainMb = v.toInt()); AudioEffectsProManager.saveState(context, dspState) })
-
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(selected = persistSettings, onClick = { persistSettings = true; PlaybackPrefs.setPersistPlayerSettings(context, true); PlaybackPrefs.saveEqualizerSettings(context, eqEnabled, eqBandLevels.toList()) }, label = { Text(if (isFa) "همیشه ذخیره شود" else "Always Save") })
-                        FilterChip(selected = !persistSettings, onClick = { persistSettings = false; PlaybackPrefs.setPersistPlayerSettings(context, false) }, label = { Text(if (isFa) "فقط این بار" else "Once") })
-                    }
                 }
             },
-            confirmButton = { TextButton(onClick = { if (persistSettings) PlaybackPrefs.saveEqualizerSettings(context, eqEnabled, eqBandLevels.toList()); showEqualizerDialog = false }) { Text(if (isFa) "بستن" else "Close") } },
+            confirmButton = { TextButton(onClick = { showEqualizerDialog = false }) { Text(if (isFa) "بستن" else "Close") } },
             dismissButton = {
                 TextButton(onClick = {
-                    eqEnabled = false
+                    eqEnabled = false; volumeBoostPercent = 0
+                    VolumeBoosterHelper.setBoostPercent(serviceAudioSessionId, 0)
                     for (i in eqBandLevels.indices) { eqBandLevels[i] = 0f; runCatching { equalizerInstance?.setBandLevel(i.toShort(), 0.toShort()) } }
                     runCatching { equalizerInstance?.enabled = false }
-                    dspState = AudioDspState()
-                    AudioEffectsProManager.saveState(context, dspState)
+                    dspState = AudioDspState(); AudioEffectsProManager.saveState(context, dspState)
                     if (persistSettings) PlaybackPrefs.saveEqualizerSettings(context, false, eqBandLevels.toList())
                 }) { Text(if (isFa) "بازنشانی" else "Reset") }
             }
@@ -1403,16 +1200,8 @@ private fun VideoSurfaceLayer(
 ) {
     val needsTransform = !performanceMode4K && (abs(videoScale - 1f) > 0.01f || abs(videoRotation) > 0.01f)
     val surfaceModifier = if (needsTransform) {
-        Modifier
-            .fillMaxSize()
-            .graphicsLayer(
-                scaleX = videoScale,
-                scaleY = videoScale,
-                rotationZ = videoRotation
-            )
-    } else {
-        Modifier.fillMaxSize()
-    }
+        Modifier.fillMaxSize().graphicsLayer(scaleX = videoScale, scaleY = videoScale, rotationZ = videoRotation)
+    } else Modifier.fillMaxSize()
 
     AndroidView(
         factory = { ctx ->
@@ -1450,9 +1239,7 @@ private fun VideoSurfaceLayer(
                 view.setRenderEffect(
                     if (isDefault) null
                     else RenderEffect.createColorFilterEffect(
-                        ColorMatrixColorFilter(
-                            buildColorMatrix(filterPreset, contrastValue, saturationValue, brightnessOffset)
-                        )
+                        ColorMatrixColorFilter(buildColorMatrix(filterPreset, contrastValue, saturationValue, brightnessOffset))
                     )
                 )
             }
@@ -1486,12 +1273,10 @@ private fun guessSubtitleExtension(context: Context, uri: Uri): String {
     }
 }
 
-private fun guessSubtitleMimeType(context: Context, uri: Uri): String {
-    return when (guessSubtitleExtension(context, uri)) {
-        "vtt" -> MimeTypes.TEXT_VTT
-        "ass", "ssa" -> MimeTypes.TEXT_SSA
-        else -> MimeTypes.APPLICATION_SUBRIP
-    }
+private fun guessSubtitleMimeType(context: Context, uri: Uri): String = when (guessSubtitleExtension(context, uri)) {
+    "vtt" -> MimeTypes.TEXT_VTT
+    "ass", "ssa" -> MimeTypes.TEXT_SSA
+    else -> MimeTypes.APPLICATION_SUBRIP
 }
 
 private fun formatTime(ms: Long): String {
